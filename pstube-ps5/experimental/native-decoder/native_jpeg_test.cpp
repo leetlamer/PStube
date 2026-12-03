@@ -1,0 +1,8 @@
+#include "native_jpeg.h"
+#include <cassert>
+#include <fstream>
+#include <iterator>
+#include <cstdio>
+std::vector<char> read(const char* path){std::ifstream f(path,std::ios::binary);return {(std::istreambuf_iterator<char>(f)),{}};}
+int main(int argc,char** argv){assert(argc>=5);for(int i=1;i<argc-1;++i){auto bytes=read(argv[i]);auto image=pstube_native::decodeNativeJpeg(bytes.data(),bytes.size());assert(image && image->width==480 && image->height==270 && image->pixels.size()==480*270);bool varied=false;for(auto p:image->pixels)varied=varied || (p!=0xff000000 && p!=image->pixels[0]);assert(varied);auto owner=std::make_shared<std::vector<uint32_t>>(480*270+2,0x12345678);auto external=pstube_native::decodeNativeJpeg(bytes.data(),bytes.size(),nullptr,owner->data()+1,480*270,owner);assert(external && external->pixels.empty() && external->pixelCount()==480*270 && std::equal(image->data(),image->data()+480*270,external->data()));assert(owner->front()==0x12345678 && owner->back()==0x12345678);owner.reset();assert(external->data()[100]==image->data()[100]);assert(!pstube_native::decodeNativeJpeg(bytes.data(),bytes.size()/2));}
+auto wide=read(argv[argc-1]);assert(!pstube_native::decodeNativeJpeg(wide.data(),wide.size()));assert(!pstube_native::decodeNativeJpeg(nullptr,0));const char bad[]={char(0xff),char(0xd8),0,0};assert(!pstube_native::decodeNativeJpeg(bad,sizeof(bad)));std::vector<char> excessive(512*1024+1,char(0xff));assert(!pstube_native::decodeNativeJpeg(excessive.data(),excessive.size()));puts("PASS: bounded native MJPEG420/422/444 decode, output geometry, malformed/truncated/oversize/dimension rejection and repeated cleanup");}

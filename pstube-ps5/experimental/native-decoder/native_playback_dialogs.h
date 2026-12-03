@@ -1,0 +1,59 @@
+#pragma once
+#include "../../src/seek_preview.h"
+#include "native_jpeg.h"
+#include "seek_cursor.h"
+#include "native_preview_pixels.h"
+namespace pstube_native {
+class NativePlaybackDialogs {
+    DecoderApi& api;NativePresenter& presenter;NativeControls& controls;Log log;uint64_t (*clockUs)();
+    static constexpr size_t FrameWords=1920u*1080;
+    bool save(DirectVideoRangeCache& saved){return saved.open((FrameWords*4+0x3fff)&~size_t(0x3fff)) && presenter.saveUiFrame(static_cast<uint32_t*>(saved.memory.address),FrameWords);}
+    bool restore(const DirectVideoRangeCache& saved){return presenter.restoreUiFrame(static_cast<const uint32_t*>(saved.memory.address),FrameWords);}
+public:
+    NativePlaybackDialogs(DecoderApi& decoder,NativePresenter& output,NativeControls& input,Log trace,uint64_t (*timer)()):api(decoder),presenter(output),controls(input),log(trace),clockUs(timer){}
+    static int seekAction(void* context,bool forward,bool fast){return static_cast<NativePlaybackDialogs*>(context)->seek(forward,fast);}
+    static int optionsAction(void* context,bool){return static_cast<NativePlaybackDialogs*>(context)->quality();}
+    static int automaticAction(void* context){auto& self=*static_cast<NativePlaybackDialogs*>(context);int action=nativeSponsorAction(self.presenter.playerPosition(),self.presenter.playerDuration(),NativeSeekDestination);if(action){self.log("native_sponsorblock skip=1 target_us=%lld",(long long)NativeSeekDestination);if(NativeSponsorNotices)self.presenter.sponsorNotice();}return action;}
+    static bool transportAction(void* context,int focus){auto& self=*static_cast<NativePlaybackDialogs*>(context);return self.presenter.showTransportMenu(focus);}
+    int seek(bool forward,bool fast){
+        NativeSeekDestination=-1;NativeSponsorLastEnd=-1;DirectVideoRangeCache saved(api,log);if(!save(saved)){log("native_seek_ui allocation_failed=1");return 0;}
+        const bool paused=presenter.playerPaused();SeekCursor cursor(presenter.playerPosition(),presenter.playerDuration());cursor.move(forward,fast);
+        auto storyboard=NativePreparedStoryboard;
+        unsigned index=UINT32_MAX;std::string readyUrl;std::shared_ptr<smarttube::Image> image;
+        auto storage=std::make_shared<DirectVideoRangeCache>(api,log);bool imageStorage=storage->open(524288);
+        uint32_t previous=0;if(!controls.readMenu(previous))return -1;uint64_t now=clockUs(),lastInput=now,lastDraw=0,heldSince=now,repeatAt=now+400000;uint32_t heldTrigger=previous&(PS5_PAD_BUTTON_L2|PS5_PAD_BUTTON_R2);int result=0;
+        log("native_seek_ui begin=1 fast=%d storyboard=%d position_us=%lld",fast,storyboard.valid(),(long long)cursor.position);
+        for(;;){now=clockUs();uint32_t buttons=0;if(!controls.readMenu(buttons)){result=-1;break;}uint32_t pressed=buttons&~previous;previous=buttons;if(buttons)lastInput=now;
+            if(pressed&PS5_PAD_BUTTON_OPTIONS){result=1;break;}if(pressed&PS5_PAD_BUTTON_CIRCLE)break;
+            if((pressed&PS5_PAD_BUTTON_CROSS) || nativeSeekIdleReady(now,lastInput,buttons)){log("native_seek_commit automatic=%d",!(pressed&PS5_PAD_BUTTON_CROSS));NativeSeekDestination=cursor.position;result=cursor.position>=presenter.playerPosition()?2:3;break;}
+            if(pressed&(PS5_PAD_BUTTON_LEFT|PS5_PAD_BUTTON_RIGHT))cursor.move((pressed&PS5_PAD_BUTTON_RIGHT)!=0,false);
+            if(pressed&(PS5_PAD_BUTTON_L2|PS5_PAD_BUTTON_R2))cursor.move((pressed&PS5_PAD_BUTTON_R2)!=0,true);
+            uint32_t trigger=buttons&(PS5_PAD_BUTTON_L2|PS5_PAD_BUTTON_R2);
+            if(trigger!=heldTrigger){heldTrigger=trigger;heldSince=now;repeatAt=now+400000;}
+            if(trigger && now>=repeatAt){cursor.move((trigger&PS5_PAD_BUTTON_R2)!=0,true,now-heldSince>2000000);repeatAt=now+250000;lastInput=now;}
+            auto frame=storyboard.at(double(cursor.position)/1000000);
+            auto found=NativePreviewImages.find(frame.url);
+            if(found!=NativePreviewImages.end() && (readyUrl!=frame.url || index!=frame.index)){
+                image.reset();if(imageStorage){const auto& sheet=*found->second;auto crop=frame.crop;
+                    auto* pixels=static_cast<uint32_t*>(storage->memory.address);if(nativePreviewPixels(sheet,crop,pixels,480*270)){
+                        image=std::make_shared<smarttube::Image>();image->width=480;image->height=270;image->externalPixels=pixels;image->externalCount=480*270;image->storageOwner=storage;}
+                }readyUrl=frame.url;index=frame.index;log("native_seek_preview ready=%d index=%u cell_width=%u cached_rgb=1",image!=nullptr,index,storyboard.width);
+            }
+            if(now-lastDraw>=50000 || pressed){bool show=image && readyUrl==frame.url && index==frame.index;if(!restore(saved) || !presenter.showSeekPreview(cursor.position,show?image.get():nullptr,"Preview outside cached range",frame.index*storyboard.interval/1000)){result=-1;break;}lastDraw=now;}
+            if(now-lastInput>120000000)break;sceKernelUsleep(5000);
+        }
+        if(result==2 || result==3)presenter.setPlayerTime(cursor.position);presenter.markUiHold();bool restored=restore(saved) && presenter.showPlayerUi(paused);log("native_seek_ui end=1 action=%d position_us=%lld restored=%d",result,(long long)cursor.position,restored);return restored?result:-1;
+    }
+    int quality(){
+        DirectVideoRangeCache saved(api,log);if(!save(saved))return 0;bool paused=presenter.playerPaused();unsigned selected=presenter.playerResolution()>1440?2:presenter.playerResolution()>1080?1:0;uint32_t previous=0;if(!controls.readMenu(previous))return -1;int result=0;uint64_t lastInput=clockUs(),lastDraw=0;
+        for(;;){uint32_t buttons=0;if(!controls.readMenu(buttons)){result=-1;break;}uint32_t pressed=buttons&~previous;previous=buttons;uint64_t now=clockUs();if(pressed)lastInput=now;
+            if(pressed&(PS5_PAD_BUTTON_CIRCLE|PS5_PAD_BUTTON_LEFT))break;if(pressed&PS5_PAD_BUTTON_OPTIONS){result=1;break;}if(pressed&PS5_PAD_BUTTON_UP)selected=(selected+2)%3;if(pressed&PS5_PAD_BUTTON_DOWN)selected=(selected+1)%3;
+            if(pressed&PS5_PAD_BUTTON_CROSS){const unsigned heights[]={1080,1440,2160};NativeQualityDestination=heights[selected];result=4;break;}
+            if(now-lastDraw>=50000 || pressed){if(!restore(saved) || !presenter.showQualityMenu(selected)){result=-1;break;}lastDraw=now;}
+            if(now-lastInput>120000000)break;sceKernelUsleep(5000);
+        }
+        presenter.markUiHold();if(!restore(saved) || !presenter.showPlayerUi(paused))return -1;log("native_quality_ui action=%d requested_height=%u",result,NativeQualityDestination);return result;
+    }
+
+};
+}
