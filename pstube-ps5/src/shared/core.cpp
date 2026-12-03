@@ -40,6 +40,11 @@ void videos(const Json& node,std::vector<Video>& output,unsigned depth) {
     // CommonItems.kt LockupItem: require a watch command, not contentId alone
     // (playlists and channels also have content IDs).
     if(id.empty()) if(const auto* command=path(&node,{"rendererContext","commandContext","onTap","innertubeCommand","watchEndpoint"})) id=command->string("videoId");
+    bool shorts=false;
+    for(const auto* command:{path(&node,{"rendererContext","commandContext","onTap","innertubeCommand","reelWatchEndpoint"}),path(&node,{"onTap","innertubeCommand","reelWatchEndpoint"}),path(&node,{"navigationEndpoint","reelWatchEndpoint"}),path(&node,{"onTap","innertubeCommand","watchEndpoint"})})if(id.empty() && command){id=command->string("videoId");shorts=true;}
+    if(!title)title=path(&node,{"overlayMetadata","primaryText"});
+    if(!thumbnail)thumbnail=path(&node,{"thumbnail","image"});
+    if(!thumbnail)thumbnail=path(&node,{"thumbnailViewModel","image"});
     if(!title) title=path(&node,{"metadata","lockupMetadataViewModel","title"});
     if(!thumbnail) thumbnail=path(&node,{"contentImage","thumbnailViewModel","image"});
     if(!title) title=path(&node,{"metadata","tileMetadataRenderer","title"});
@@ -61,7 +66,7 @@ void videos(const Json& node,std::vector<Video>& output,unsigned depth) {
             if(video.channel.empty()) video.channel=text(node.get("shortBylineText"));
             video.views=text(node.get("viewCountText"));if(video.views.empty()) video.views=text(node.get("shortViewCountText"));
             video.published=text(node.get("publishedTimeText"));
-            video.badge=text(node.get("lengthText"));
+            video.badge=shorts?"SHORTS":text(node.get("lengthText"));if(video.views.empty())video.views=text(path(&node,{"overlayMetadata","secondaryText"}));
             if(video.badge.empty() && header) video.badge=text(header->get("duration"));
             if(video.badge.empty() && header) if(const auto* overlays=header->get("thumbnailOverlays"))
                 for(const auto& overlay:overlays->children) {video.badge=text(path(&overlay,{"thumbnailOverlayTimeStatusRenderer","text"}));if(!video.badge.empty()) break;}
@@ -128,6 +133,7 @@ void playlists(const Json& node,std::vector<Video>& output,unsigned depth) {
     std::string browse=endpoint?endpoint->string("browseId"):std::string();
     if(browse.empty() && !id.empty()) browse="VL"+id;
     const Json* title=node.get("title");
+    if(!title) title=node.get("formattedTitle");
     if(!title) title=path(&node,{"metadata","tileMetadataRenderer","title"});
     if(!title) title=path(&node,{"header","tileHeaderRenderer","title"});
     if(!title) title=path(&node,{"metadata","lockupMetadataViewModel","title"});
@@ -149,6 +155,7 @@ void channels(const Json& node,std::vector<Video>& output,unsigned depth) {
     if(!endpoint) endpoint=path(&node,{"rendererContext","commandContext","onTap","innertubeCommand","browseEndpoint"});
     const auto id=endpoint?endpoint->string("browseId"):node.string("channelId");
     const Json* title=node.get("title");
+    if(!title) title=node.get("formattedTitle");
     if(!title) title=path(&node,{"metadata","tileMetadataRenderer","title"});
     if(!title) title=path(&node,{"header","tileHeaderRenderer","title"});
     if(!title) title=path(&node,{"metadata","lockupMetadataViewModel","title"});

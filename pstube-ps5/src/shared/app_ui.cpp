@@ -6,6 +6,11 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#ifdef PSTUBE_TEST_GLYPH_ALLOCATION_FAILURE
+extern void* pstubeUiGlyphMalloc(size_t);
+#define STBTT_free(bytes,user) free(bytes)
+#define STBTT_malloc(bytes,user) pstubeUiGlyphMalloc(bytes)
+#endif
 #define STB_TRUETYPE_IMPLEMENTATION
 #include <stb/stb_truetype.h>
 #define STBI_ONLY_JPEG
@@ -47,6 +52,7 @@ struct Canvas::Impl {
         stbtt_GetCodepointHMetrics(&font,(int)cp,&advance,&bearing);value.advance=std::max(1,(int)(advance*scale+0.5f));
         auto* bitmap=stbtt_GetCodepointBitmap(&font,scale,scale,(int)cp,&value.width,&value.height,&value.left,&value.top);
         if(bitmap && value.width>0 && value.height>0) value.alpha.assign(bitmap,bitmap+(size_t)value.width*value.height);
+        if(value.alpha.size()!=size_t(value.width)*value.height){value.width=value.height=0;value.alpha.clear();}
         stbtt_FreeBitmap(bitmap,nullptr);return glyphs.emplace(key,std::move(value)).first->second;
     }
 };
@@ -58,6 +64,11 @@ bool Canvas::loadFont(const char* path) {
     while((count=fread(bytes,1,sizeof(bytes),f)) && impl_->bytes.size()+count<=1024*1024) impl_->bytes.insert(impl_->bytes.end(),bytes,bytes+count);
     const bool valid=feof(f) && !ferror(f);fclose(f);
     impl_->loaded=valid && !impl_->bytes.empty() && stbtt_InitFont(&impl_->font,impl_->bytes.data(),0);return impl_->loaded;
+}
+bool Canvas::loadFontMemory(const unsigned char* bytes,size_t count){
+    if(!bytes || !count || count>1024*1024)return false;
+    impl_->glyphs.clear();impl_->marqueeRuns.clear();impl_->bytes.assign(bytes,bytes+count);
+    impl_->loaded=stbtt_InitFont(&impl_->font,impl_->bytes.data(),0)!=0;return impl_->loaded;
 }
 void Canvas::rect(int x,int y,int w,int h,uint32_t color) {
     x+=originX_;y+=originY_;
@@ -72,6 +83,11 @@ void Canvas::roundedRect(Rect v,int radius,uint32_t color) {
 void Canvas::roundImageTop(const Image& value,Rect v,int radius,uint32_t outside) {
     image(value,v);int r=std::max(0,std::min(radius,std::min(v.w,v.h)/2));
     for(int y=0;y<r;++y) {int d=r-1-y;int inset=(int)std::ceil(r-std::sqrt((double)r*r-(double)d*d));rect(v.x,v.y+y,inset,1,outside);rect(v.x+v.w-inset,v.y+y,inset,1,outside);}
+}
+void Canvas::roundedImage(const Image& value,Rect view,int radius,uint32_t outside) {
+    image(value,view);const int r=std::max(0,std::min(radius,std::min(view.w,view.h)/2));
+    for(int y=0;y<view.h;++y){int dy=y<r?r-1-y:y>=view.h-r?y-(view.h-r):0;int inset=dy?(int)std::ceil(r-std::sqrt(double(r*r-dy*dy))):0;
+        rect(view.x,view.y+y,inset,1,outside);rect(view.x+view.w-inset,view.y+y,inset,1,outside);}
 }
 void Canvas::text(const std::string& value,int x,int y,int size,uint32_t color,int width,int lines) {
     if(!impl_->loaded || size<8 || size>80 || lines<1) return;
@@ -90,7 +106,7 @@ void Canvas::text(const std::string& value,int x,int y,int size,uint32_t color,i
     }
 }
 unsigned Canvas::loadIcons() {
-    const char* names[]={"icon_home","icon_subscriptions","icon_channels","icon_history","icon_playlist","icon_music","icon_gaming","icon_live","icon_news","icon_shorts","icon_settings","action_search","action_channel","action_chat","action_playlist_add","action_subscribe","action_video_stats","action_screen_off","settings_dearrow","lb_ic_play","lb_ic_pause","lb_ic_skip_next","lb_ic_skip_previous","lb_ic_thumb_up","lb_ic_thumb_down"};
+    const char* names[]={"icon_home","icon_subscriptions","icon_channels","icon_history","icon_playlist","icon_music","icon_gaming","icon_live","icon_news","icon_shorts","icon_settings","action_search","action_channel","action_chat","action_playlist_add","action_subscribe","action_video_stats","action_screen_off","settings_dearrow","lb_ic_play","lb_ic_pause","lb_ic_skip_next","lb_ic_skip_previous","lb_ic_thumb_up","lb_ic_thumb_down","lb_ic_cc"};
     impl_->icons.clear();for(auto name:names) {const auto* asset=embeddedIcon(name);if(!asset) continue;int w=0,h=0,n=0;if(!stbi_info_from_memory(asset->data,(int)asset->size,&w,&h,&n) || w<1 || h<1 || w>512 || h>512) continue;auto* data=stbi_load_from_memory(asset->data,(int)asset->size,&w,&h,&n,4);if(!data) continue;
         if(w>0 && h>0 && w<=512 && h<=512) {Image image;image.width=image.height=64;image.pixels.resize(4096);for(int y=0;y<64;++y) for(int x=0;x<64;++x) {auto* pixel=data+((size_t)(y*h/64)*w+x*w/64)*4;image.pixels[y*64+x]=((uint32_t)pixel[3]<<24)|((uint32_t)pixel[0]<<16)|((uint32_t)pixel[1]<<8)|pixel[2];}impl_->icons.emplace(name,std::move(image));}stbi_image_free(data);
     }return (unsigned)impl_->icons.size();
@@ -113,7 +129,7 @@ void Canvas::marquee(const std::string& value,int x,int y,int size,uint32_t colo
 }
 
 void Canvas::image(const Image& value,Rect view) {
-    if(value.width<1 || value.height<1 || value.pixels.size()!=(size_t)value.width*value.height) {rect(view.x,view.y,view.w,view.h,0xff000000);return;}
+    if(value.width<1 || value.height<1 || value.pixelCount()!=(size_t)value.width*value.height) {rect(view.x,view.y,view.w,view.h,0xff000000);return;}
     auto fit=fitVideo(value.width,value.height,view);
     if(fit.x!=view.x || fit.y!=view.y || fit.w!=view.w || fit.h!=view.h) rect(view.x,view.y,view.w,view.h,0xff000000);
     fit.x+=originX_;fit.y+=originY_;
@@ -124,13 +140,13 @@ void Canvas::image(const Image& value,Rect view) {
     // of issuing a copy and row-address calculation for every scanline.
     if(fit.w==value.width && fit.h==value.height && left==fit.x && right-left==value.width && surface_.pitch==value.width) {
         memcpy(surface_.pixels+(size_t)top*surface_.pitch+left,
-               value.pixels.data()+(size_t)(top-fit.y)*value.width,
+               value.data()+(size_t)(top-fit.y)*value.width,
                (size_t)(bottom-top)*value.width*sizeof(uint32_t));
         return;
     }
     int sourceX[1920];for(int x=left;x<right;++x) sourceX[x-left]=(x-fit.x)*value.width/fit.w;
     for(int y=top;y<bottom;++y) {
-        const auto* source=value.pixels.data()+(size_t)((y-fit.y)*value.height/fit.h)*value.width;
+        const auto* source=value.data()+(size_t)((y-fit.y)*value.height/fit.h)*value.width;
         auto* target=surface_.pixels+(size_t)y*surface_.pitch+left;
         if(fit.w==value.width) memcpy(target,source+left-fit.x,(size_t)(right-left)*sizeof(uint32_t));
         else for(int x=0;x<right-left;++x) target[x]=source[sourceX[x]];
@@ -178,54 +194,64 @@ void drawBrowse(Canvas& c,const BrowseView& v) {
     double expanded=v.sidebarExpansion<0?(v.sidebar?1:0):std::max(0.0,std::min(1.0,v.sidebarExpansion));
     int shift=(int)std::lround(-288*(1-expanded));c.origin((int)std::lround(-300*(1-expanded)));
     c.rect(0,0,300,1080,0xff101010);c.rect(28,24,246,120,v.sidebar && v.menu==-1?red:0xff202020);
-    if(v.linked && v.accountImage) c.image(*v.accountImage,{40,39,88,88});else {c.rect(40,39,88,88,0xff265779);c.text("G",62,57,43,white,60);}
-    c.text(v.linked?(v.accountName.empty()?"Account":v.accountName):"login",140,45,22,white,126,2);
+    if(v.linked && v.accountImage) {const int size=std::max(32,std::min(88,v.accountImageSize));if(v.accountImageRound){c.roundedRect({38,37,size+4,size+4},(size+4)/2,0xff26699a);c.roundedImage(*v.accountImage,{40,39,size,size},size/2,v.sidebar && v.menu==-1?red:0xff202020);}else c.image(*v.accountImage,{40,39,size,size});}else {if(v.accountImageRound){const int size=std::max(32,std::min(88,v.accountImageSize));c.roundedRect({38,37,size+4,size+4},(size+4)/2,0xff26699a);c.roundedRect({40,39,size,size},size/2,0xff265779);c.text("G",40+size/4,39+size/6,size/2,white,size);}else {c.rect(40,39,88,88,0xff265779);c.text("G",62,57,43,white,60);}}
+    c.text(v.linked?(v.accountName.empty()?"Account":v.accountName):(v.guestOnly?"Guest":"login"),140,45,22,white,126,2);
     if(v.linked) c.text("Accounts",140,102,17,muted,125);c.text("PStube",48,151,32,white,220);
     const char* menuIcons[]={"icon_home","action_search","icon_subscriptions","icon_channels","icon_history","icon_playlist","lb_ic_thumb_up","icon_music","icon_gaming","icon_live","icon_news","icon_shorts","icon_playlist","icon_history","icon_settings"};
-    for(int i=0;i<MenuCount;++i) {int y=209+i*46;if(v.menu==i) {c.rect(30,y-5,246,43,v.sidebar?0xffeeeeee:0xff343434);c.rect(30,y-5,5,43,red);}c.icon(menuIcons[i],{47,y+8,26,26},v.menu==i && v.sidebar?0xff161616:white);c.text(menuLabel(i),84,y+4,24,v.menu==i && v.sidebar?0xff161616:(v.menu==i?white:muted),187);}
-    c.text("PStube PS5 · Beta 0.20",48,970,19,muted,225);c.text("OPTIONS  Exit",48,1006,19,muted,225);
+    for(int slot=0;slot<(v.menuItems.empty()?MenuCount:(int)v.menuItems.size());++slot) {int i=v.menuItems.empty()?slot:v.menuItems[slot];if(i<0 || i>=MenuCount)continue;int y=209+slot*46;if(v.menu==i) {c.rect(30,y-5,246,43,v.sidebar?0xffeeeeee:0xff343434);c.rect(30,y-5,5,43,red);}c.icon(menuIcons[i],{47,y+8,26,26},v.menu==i && v.sidebar?0xff161616:white);c.text(menuLabel(i),84,y+4,24,v.menu==i && v.sidebar?0xff161616:(v.menu==i?white:muted),187);}
+    c.text(v.buildLabel.empty()?"PStube PS5 · Beta 0.20":v.buildLabel,48,970,19,muted,225);c.text("OPTIONS  Exit",48,1006,19,muted,225);
     c.origin(shift);c.text(v.heading,354,65,42,white,1400);c.text(v.subtitle,356,123,23,muted,1480);
     if(v.linked) c.text((v.accountName.empty()?"YouTube account":v.accountName)+" logged in",1320-shift,64,24,white,490,2);
     const int clipLeft=320+shift;c.clip({clipLeft,165,1900-clipLeft,760});
     auto card=[&](size_t index,int x,int y,bool portrait) {
-        if(index>=v.videos.size()) return;const auto& item=v.videos[index];bool focused=index==v.selected && !v.sidebar;
-        int w=portrait?300:360+(int)std::lround(72*(1-expanded)),ih=portrait?534:w*9/16,h=ih+95;uint32_t border=focused?red:background;
+        if(index>=v.videos.size()) return;const auto& item=v.videos[index];bool focused=index==v.selected && !v.sidebar && (v.channelRail.empty() || !v.channelFocus);
+        int w=portrait?300:360+(int)std::lround(72*(1-expanded)),ih=portrait?534:w*9/16,h=ih+119;uint32_t border=focused?red:background;
         c.roundedRect({x-4,y-4,w+8,h+8},22,border);c.roundedRect({x,y,w,h},18,0xff171717);
         auto image=v.thumbnails.find(item.id);if(image!=v.thumbnails.end() && image->second) c.roundImageTop(*image->second,{x,y,w,ih},18,border);
         else {c.roundedRect({x,y,w,ih},18,0xff202020);c.playIcon(x+w/2-18,y+ih/2-18,36,muted);}
-        if(focused) c.marquee(item.title,x+14,y+ih+6,21,white,w-28,v.selectedSeconds);else c.text(item.title,x+14,y+ih+6,21,white,w-28);
-        c.text(item.channel+(item.subscribers.empty()?"":" · "+item.subscribers),x+14,y+ih+32,17,muted,w-28);
-        c.text(item.views+(item.published.empty()?"":(item.views.empty()?"":" · ")+item.published),x+14,y+ih+53,16,muted,w-28);
-        c.icon("lb_ic_thumb_up",{x+14,y+ih+76,16,16},muted);c.text(item.likes.empty()?"—":item.likes,x+36,y+ih+73,16,muted,w/3);
-        c.icon("lb_ic_thumb_down",{x+w/2,y+ih+76,16,16},muted);c.text(item.dislikes.empty()?"—":item.dislikes,x+w/2+22,y+ih+73,16,muted,w/3);
+        if(focused) c.marquee(item.title,x+14,y+ih+6,25,white,w-28,v.selectedSeconds);else c.text(item.title,x+14,y+ih+6,25,white,w-28);
+        c.text(item.channel+(item.subscribers.empty()?"":" · "+item.subscribers),x+14,y+ih+38,21,muted,w-28);
+        c.text(item.views+(item.published.empty()?"":(item.views.empty()?"":" · ")+item.published),x+14,y+ih+65,19,muted,w-28);
+        c.icon("lb_ic_thumb_up",{x+14,y+ih+96,19,19},muted);c.text(item.likes.empty()?"—":item.likes,x+36,y+ih+92,19,muted,w/3);
+        c.icon("lb_ic_thumb_down",{x+w/2,y+ih+96,19,19},muted);c.text(item.dislikes.empty()?"—":item.dislikes,x+w/2+22,y+ih+92,19,muted,w/3);
         if(!item.badge.empty()) {c.roundedRect({x+w-88,y+ih-29,80,23},5,0xff171717);c.text(item.badge,x+w-82,y+ih-28,16,white,74);}
     };
-    if(v.channelList) {
+    if(v.channelList && !v.channelRail.empty()) {
+        int first=std::max(0,int(std::floor(v.channelOffset))-1),last=std::min(int(v.channelRail.size()),first+10);
+        for(int i=first;i<last;++i){const auto& item=v.channelRail[i];int y=190+int(std::lround((i-v.channelOffset)*90));bool focus=size_t(i)==v.channelCursor && !v.sidebar;
+            c.roundedRect({350,y,320,80},12,focus?(v.channelFocus?red:0xff24445c):0xff171717);auto image=v.thumbnails.find(item.id);
+            if(image!=v.thumbnails.end() && image->second)c.roundedImage(*image->second,{360,y+9,62,62},31,focus?(v.channelFocus?red:0xff24445c):0xff171717);
+            c.text(item.title,434,y+14,23,white,225,2);
+        }
+        c.clip({clipLeft+380,165,1520-clipLeft,760});int columns=3,spacing=376+int(std::lround(72*(1-expanded)));
+        double offset=v.verticalOffset<0?double(v.selected/3):v.verticalOffset;int rowFirst=std::max(0,int(std::floor(offset))-1),rowLast=std::min(int((v.videos.size()+2)/3),rowFirst+4);
+        for(int row=rowFirst;row<rowLast;++row)for(int col=0;col<columns;++col)card(size_t(row)*3+col,714+col*spacing,190+int(std::lround((row-offset)*400)),false);
+    } else if(v.channelList) {
         double offset=v.verticalOffset<0?(double)resultFirst(v.selected,true):v.verticalOffset;
         int first=std::max(0,(int)std::floor(offset)-1),end=std::min((int)v.videos.size(),(int)std::floor(offset)+8);
         for(int i=first;i<end;++i) {int y=190+(int)std::lround((i-offset)*120);bool focused=(size_t)i==v.selected && !v.sidebar;c.roundedRect({350,y,1490,108},12,focused?red:0xff171717);auto image=v.thumbnails.find(v.videos[i].id);if(image!=v.thumbnails.end() && image->second) c.image(*image->second,{370,y+10,160,88});c.text(v.videos[i].title,566,y+14,28,white,1020,2);c.text("Open channel videos",568,y+66,20,muted,950);}
     } else if(!v.shelves.empty()) {
         size_t active=selectedShelf(v.shelves,v.selected);double offset=v.verticalOffset<0?(double)(active?active-1:0):v.verticalOffset;
         int first=std::max(0,(int)std::floor(offset)-1),end=std::min((int)v.shelves.size(),(int)std::floor(offset)+4);
-        for(int r=first;r<end;++r) {const auto& shelf=v.shelves[r];int y=170+(int)std::lround((r-offset)*370);c.text(shelf.title,354,y,26,white,1330);size_t cursor=(size_t)r==active?v.selected-shelf.first:shelf.cursor;
+        for(int r=first;r<end;++r) {const auto& shelf=v.shelves[r];int y=170+(int)std::lround((r-offset)*410);c.text(shelf.title,354,y,26,white,1330);size_t cursor=(size_t)r==active?v.selected-shelf.first:shelf.cursor;
             double horizontal=(size_t)r<v.shelfOffsets.size()?v.shelfOffsets[r]:carouselTarget(cursor,shelf.count);
             int begin=std::max(0,(int)std::floor(horizontal)-1),last=std::min((int)shelf.count,(int)std::floor(horizontal)+6);
             for(int col=begin;col<last;++col) card(shelf.first+(size_t)col,366+(int)std::lround((col-horizontal)*(376+(int)std::lround(72*(1-expanded)))),y+34,false);
             c.text(std::to_string(cursor+1)+" / "+std::to_string(shelf.count),1725-shift,y,17,muted,130);
         }
     } else {
-        int cols=v.shorts?5:ResultColumns,spacing=v.shorts?318:376+(int)std::lround(72*(1-expanded)),rowHeight=v.shorts?680:370;
+        int cols=v.shorts?5:ResultColumns,spacing=v.shorts?318:376+(int)std::lround(72*(1-expanded)),rowHeight=v.shorts?710:400;
         double target=v.shorts?(double)(v.selected/cols):(double)(resultFirst(v.selected)/cols);double offset=v.verticalOffset<0?target:v.verticalOffset;
         int first=std::max(0,(int)std::floor(offset)-1),end=std::min((int)((v.videos.size()+cols-1)/cols),(int)std::floor(offset)+(v.shorts?3:4));
         for(int row=first;row<end;++row) for(int col=0;col<cols;++col) card((size_t)row*cols+col,354+col*spacing,190+(int)std::lround((row-offset)*rowHeight),v.shorts);
     }
     c.clip({0,0,1920,1080});
-    if(v.videos.empty()) {c.text(v.busy?"Loading videos...":"No videos here yet",440,330,36,white,1100);c.text("Press TRIANGLE to search or LEFT for the menu.",440,400,25,muted,1100,2);}
+    if(v.videos.empty()) {c.text(v.busy?"Loading videos...":"No videos here yet",v.channelRail.empty()?440:790,330,36,white,1100);c.text("Press TRIANGLE to search or LEFT for the menu.",v.channelRail.empty()?440:790,400,25,muted,1100,2);}
     if(!v.videos.empty()) c.text(std::to_string(v.selected+1)+" / "+std::to_string(v.videos.size()),1700-shift,133,22,muted,150);
     c.rect(340,944,1520-shift,2,0xff333333);
     if(!v.sidebar && !v.channelList && v.selected<v.videos.size()) {c.marquee(v.videos[v.selected].title,356,953,24,white,1480-shift,v.selectedSeconds);c.marquee(v.description.empty()?v.status:v.description,356,988,21,muted,1480-shift,v.selectedSeconds);}
     else c.text(v.toast.empty()?v.status:v.toast,356,967,23,v.toast.empty()?muted:white,1480-shift,2);
-    c.text("D-pad  Browse     CROSS  Open     R1  More     TRIANGLE  Search     LEFT / CIRCLE  Menu",356,1036,18,muted,1480-shift);c.origin(0);
+    c.text(v.controlHint.empty()?"D-pad  Browse     CROSS  Open     R1  More     TRIANGLE  Search     LEFT / CIRCLE  Menu":v.controlHint,356,1036,18,muted,1480-shift);c.origin(0);
 }
 void drawKeyboard(Canvas& c,const Keyboard& k) {
     c.rect(310,170,1570,825,0xff102941);c.text("Search YouTube",390,210,38,white,1330);

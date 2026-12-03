@@ -22,6 +22,7 @@ struct Preferences {
     unsigned seconds=0; // zero selects the complete indexed video
     EndMode endMode=EndMode::AutoNext;
     bool native4k=false,debugMetrics=false;
+    bool fpsCorrection=true,communityMetrics=true;
     bool sponsorMute=false,dearrow=false; // Legacy flag now enables sponsor skipping.
     bool dearrowTitles=true,dearrowThumbnails=true;
     unsigned sponsorCategories=1,sponsorMinimum=0;bool sponsorNotices=true;
