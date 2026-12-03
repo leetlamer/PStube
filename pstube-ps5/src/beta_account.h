@@ -12,7 +12,8 @@ public:
     using Fetch=std::function<Document(const smarttube::Request&,size_t)>;
     smarttube::OAuth oauth;smarttube::AccountSlots slots;smarttube::AccountProfile profile;
     std::shared_ptr<smarttube::Image> avatar;Fetch fetch;
-    explicit BetaAccount(Fetch request):fetch(std::move(request)) {
+    bool avatarEnabled=true;
+    explicit BetaAccount(Fetch request,bool decodeAvatar=true):fetch(std::move(request)),avatarEnabled(decodeAvatar) {
         oauth.loadConfig("/data/pstube-ps5-oauth.json");slots.init("/data/pstube-ps5-account.json",oauth);slots.restore(oauth);
     }
     Document json(const smarttube::Request& request,smarttube::Json& out) {
@@ -69,7 +70,7 @@ public:
         smarttube::Request request;request.url="https://www.youtube.com/youtubei/v1/account/accounts_list";request.authorization="Bearer "+oauth.accessToken;
         request.userAgent=oauth.tvAgent.empty()?smarttube::tvUserAgent(0):oauth.tvAgent;request.body=R"({"context":{"client":{"clientName":"TVHTML5","clientVersion":"7.20260901.15.00","tvAppInfo":{"appQuality":"TV_APP_QUALITY_FULL_ANIMATION","zylonLeftNav":true},"webpSupport":false,"hl":"en","gl":"US"}}})";
         smarttube::Json result;auto response=json(request,result);if(response.error.empty()) profile=smarttube::accountProfile(result);
-        if(!profile.photo.empty()) {request.httpGet=true;request.authorization.clear();request.url=profile.photo;auto image=fetch(request,512*1024);auto decoded=smarttube::decodeThumbnail(image.body);if(decoded) {
+        if(avatarEnabled && !profile.photo.empty()) {request.httpGet=true;request.authorization.clear();request.url=profile.photo;auto image=fetch(request,512*1024);auto decoded=smarttube::decodeThumbnail(image.body);if(decoded) {
             avatar=std::make_shared<smarttube::Image>();avatar->width=avatar->height=360;avatar->pixels.resize(360*360);
             for(int y=0;y<360;++y) std::copy_n(decoded->pixels.data()+y*640+140,360,avatar->pixels.data()+y*360);
         }}

@@ -33,11 +33,11 @@ public:
     ParallelTiler(const ParallelTiler&)=delete;
     ParallelTiler& operator=(const ParallelTiler&)=delete;
     ~ParallelTiler() {close();pthread_cond_destroy(&changed_);pthread_mutex_destroy(&mutex_);}
-    bool start() {
+    bool start(size_t stackBytes=2*1024*1024) {
         if(started_) return true;
         stop_=false;pending_=false;done_=true;
         pthread_attr_t attr;int rc=pthread_attr_init(&attr);if(rc) return false;
-        rc=pthread_attr_setstacksize(&attr,2*1024*1024);
+        rc=pthread_attr_setstacksize(&attr,stackBytes);
         if(!rc) rc=pthread_create(&thread_,&attr,entry,this);
         pthread_attr_destroy(&attr);started_=rc==0;return started_;
     }
