@@ -1,3 +1,14 @@
+# Native Beta 1.0 — 2026-12-03
+
+Native build163 becomes the public development baseline. Uses the PS5 native VP9
+decoder service and home-screen title launch. OnionHEN/websrv launch is no longer
+required; a compatible jailbreak/native loader is still necessary. Rebuilt player,
+seek previews, account actions, portrait fit, continuation loading and channel icon
+cache. Experimental live loading keeps a bounded live edge. See README and native
+installation/feature guides for limits and differences from beta0.20.
+
+---
+
 # Changelog
 
 ## 0.20 — 2026-11-14

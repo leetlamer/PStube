@@ -1,115 +1,82 @@
-<p align="center">
-  <img src="pstube-ps5/branding/GlossyBluePStubePlayButton.png" alt="PStube" width="180">
-</p>
+<p align="center"><img src="pstube-ps5/branding/GlossyBluePStubePlayButton.png" alt="PStube" width="180"></p>
 
-# PStube
+# PStube Native Beta 1.0
 
-**An ad-free YouTube experience for PlayStation 5, no paid subscriptions required.**
+**An ad-free YouTube experience for PlayStation 5, with no paid subscription required.**
 
-PStube is a standalone native homebrew app, controller navigation,
-Google account support and software-decoded playback. Playback runs on the console;
-no PC transcoding server is required.
+PStube Native runs directly as a PS5 application from the console's home screen.
+**OnionHEN and websrv are no longer required to launch this version.** You still need
+a compatible jailbroken PS5 and a native-app loading/registration setup such as
+ShadowMount. This is not an application for an unmodified retail console.
 
-**Beta 0.20** · [Downloads](https://github.com/leetlamer/PStube/releases) ·
-[Beta guide](pstube-ps5/docs/BETA_V020.md) ·
-[Test results](pstube-ps5/docs/BETA_V020_TEST_RESULTS.md) ·
-[Feature status](pstube-ps5/docs/BETA_FEATURE_MATRIX.md)
+[Download Native Beta 1.0](https://github.com/leetlamer/PStube/releases/tag/native-v1.0.0-beta.1) ·
+[Installation](docs/NATIVE_INSTALL.md) · [Feature status](docs/NATIVE_FEATURES.md)
 
-## Requirements
+All future development in this repository is based on the native version. Older
+software-decoder releases remain available in Releases and Git history.
 
-- A PS5 with a compatible homebrew environment and **OnionHEN active**. (found in Payload Manager)
-- **websrv (Homebrew Launcher)** to launch PStube in a foreground graphics context. (Payload manager)
-- An internet connection. nano DNS or similar recommended. Google sign-in is optional.
-- USB or FTP access to copy the application folder onto the console.
+## What you can do
 
-Tested on **PS5 Pro firmware 13.00, OnionHEN 0.9.0 and websrv 0.34**.
-These are verified test versions, not a compatibility guarantee for other configurations.
-Installing PStube does not install OnionHEN or enable homebrew.
+- **Watch without advertising:** browse and play YouTube videos without paid Premium membership.
+- **Watch higher-quality video:** choose a maximum source quality of 1080p, 1440p (2K) or 2160p (4K), up to 60 frames per second when available. The current screen output is 1080p SDR, so higher-resolution sources are scaled to fit; HDR and 4K HDMI output are not implemented.
+- **Browse from the couch:** use the PS5 controller with a blue interface, black background, sliding sidebar, larger video cards and animated scrolling.
+- **Explore by category:** Home, Music, Gaming and News, plus search, channels and portrait-format Shorts. Extra results load as you browse where YouTube provides them.
+- **Sign in to Google:** link using a code or QR code, keep saved accounts, and return to your saved sign-in after restarting where the service allows it.
+- **See your library:** subscriptions, channels, playlists, liked videos and account history, plus local favorites and local viewing history.
+- **Browse subscribed channels:** select a channel from the left-hand list and view its videos on the right. Channel pictures are cached to reduce repeat downloads.
+- **Control playback:** play/pause, move backwards or forwards, change source quality and close the video using on-screen controller buttons. Controls hide during normal viewing.
+- **Preview a seek:** see a small storyboard image while choosing a new time, where the video supplies one. L2/R2 move faster; the selected time applies after a short pause in input.
+- **Read video details:** titles, channel details, views, upload dates and ratings when supplied by the service. Optional community dislike counts can be enabled; missing data is not invented.
+- **React to videos:** like, dislike or subscribe while playback continues, with a confirmation message when YouTube accepts the action. Sign-in is required.
+- **Save to a playlist:** add a video to an editable playlist returned for your signed-in account. This action may temporarily leave playback.
+- **Use captions:** turn on available closed captions. Availability and language tracks depend on each video.
+- **Skip sponsor segments:** optional SponsorBlock jumps over community-marked sections, with skip categories, minimum length, notices and colored timeline markers.
+- **Try clearer titles and thumbnails:** optional DeArrow community replacements can reduce misleading titles and preview pictures. Coverage varies by video.
+- **Keep playback timing consistent:** an optional frame-rate correction setting handles 24/30/60-rate timing. It does not change the TV's HDMI refresh mode.
+- **Stream on the console:** video loads progressively into bounded buffers; no PC companion or transcoding server is required.
 
-## Installation
+## How this differs from the older homebrew version
 
-1. Download `PStube-PS5-Test-v0.20.zip` from [Releases](https://github.com/leetlamer/PStube/releases).
-2. Exit an existing PStube session before updating.
-3. Extract the ZIP and copy the complete `PStube-PS5-Test` folder into `/data/homebrew/`.
-4. Enable OnionHEN and websrv, then launch `eboot.elf` through the Homebrew Launcher.
+| Area | Older software-decoder homebrew | Native Beta 1.0 |
+|---|---|---|
+| Starting the app | OnionHEN and websrv/Homebrew Launcher | PS5 home-screen application through a compatible native loading setup |
+| Video decoding | Main video decoded by the general-purpose CPU | Uses the PS5 native video-decoder service for VP9 video; audio, image conversion and experimental live AVC still use software paths |
+| Higher resolutions | 1080p recommended; 2K/4K often limited by CPU load | 2K/4K source playback has improved through native decoder testing; performance still depends on the video and console |
+| Viewing experience | Earlier homebrew interface/player | Rebuilt native player, integrated seek controls, preview images, channel rail and portrait playback |
+| Loading more videos | Earlier menu implementation | Row/feed pagination, a moving thumbnail working set and persistent channel-icon cache |
+| Settings | Included DNS/proxy and selectable buffer presets | Native settings focus on quality, content services, accounts and timing; the old DNS/proxy and buffer-preset pages have not been ported |
+| Feature parity | Earlier feature set | Some earlier options, including automatic-next/loop modes and chat/comments, are not part of this release |
 
-Keep existing account and preference files in `/data` when updating. Release assets include
-checksums; the source and relinking archive is intended for developers, not installation.
+## Beta limitations
 
-## Features
+This is a public **beta**, not a finished 1.0 stable release. Some videos can still
+fail or have seek/playback issues. Live is an experimental AVC/AAC path capped at
+720p30, and recent live-crash corrections need wider testing. Live, Shorts and account
+feeds depend on what YouTube returns and may be incomplete. Pagination is bounded to
+1,000 results and 40 rows per browse session. Storyboard previews are supplied by
+YouTube and can be coarse or missing. No HDR, AV1 playback, HDMI auto-refresh switching,
+native 4K screen output, or complete feature parity is claimed.
 
-- Full YouTube UI navigation.
-- Four-column result cards, populated thumbnails, animated scrolling and a sliding sidebar.
-- Google device-code/QR sign-in, saved accounts, subscriptions, playlists and history.
-- Streaming with bounded reconnection and four saved buffer presets under **Settings → Playback**.
-- Pause, storyboard seek previews, accelerated L2/R2 seeking, previous/next, automatic next/loop/stop, captions and playback information.
-- Automatically populated channel, views, date, likes and subscriber metadata; unavailable counts remain explicit.
-- Flat four-column Subscriptions, History and Liked Videos, with dedicated portrait cards for Shorts.
-- Centered animated loading indicator and controller input during video network waits.
-- SponsorBlock skips and DeArrow, plus app-level DNS and proxy settings.
+Tested during development on PS5 Pro firmware 13.00. Other PS5 models, firmware
+versions and native loaders need their own testing. The app does not install a
+jailbreak or change console system files. The tested V163 executable is the baseline
+for this release; the internal interface/log identifier may still say candidate 163.
 
-## Playback limits
+## Install or update
 
-**1080p is the recommended default.** Native 4K and live playback remain experimental and
-source-dependent. The app uses software decoding; hardware acceleration, HDR output and
-HDMI refresh switching are not implemented. Buffer targets are approximate and memory-bounded.
-Larger buffers cannot resolve sustained decoder overload or a stream rejected with HTTP403.
-YouTube does not return all counts for every video; missing dislikes are not estimated.
+Download the **Full** ZIP for a first installation, or **Update** ZIP if the native
+PPSA99921 application is already registered. Follow [the installation guide](docs/NATIVE_INSTALL.md).
+Do not launch the native executable as a websrv payload or overwrite the older
+`PStube-PS5-Test/eboot.elf`. Saved account files are not included in downloads.
 
-2K and 4k Native hardware decoding is next development milestone.
+## Source and development
 
-## Screenshots
+Source files and documentation are on `main`; installation ZIPs and the source/relink
+archive belong in Releases. The native entry point is
+`pstube-ps5/experimental/native-decoder/payload_probe.cpp`; shared UI/account logic
+is under `pstube-ps5/src/`. The historical directory name does not indicate a separate
+future software-decoder branch. See [Building](docs/BUILDING.md).
 
-Screenshots supplied from the current PS5 testing session.
-
-**Home**
-
-![Home](pstube-ps5/screenshots/Main%20Navigation%20Home.jpg)
-
-**Gaming**
-
-![Gaming](pstube-ps5/screenshots/Main%20Navigation%20Gaming.jpg)
-
-**Live**
-
-![Live](pstube-ps5/screenshots/Main%20Navigation%20Live.jpg)
-
-**Shorts**
-
-![Shorts](pstube-ps5/screenshots/Main%20Navigation%20Shorts.jpg)
-
-**Video cards**
-
-![Video cards](pstube-ps5/screenshots/Thumbnail%20Card%20Display.jpg)
-
-**Playback controls**
-
-![Playback controls](pstube-ps5/screenshots/Playback%20Example%201.jpg)
-
-**Playback and seeking**
-
-![Playback and seeking](pstube-ps5/screenshots/Playback%20example%202.jpg)
-
-## Development
-
-The application source is checked into `pstube-ps5/src/`. Installation packages and relinking
-archives belong in Releases; a source ZIP is not needed to browse or contribute to the code.
-
-| Path | Contents |
-|---|---|
-| `pstube-ps5/src/` | Native application, player, transport and UI |
-| `pstube-ps5/assets/`, `branding/`, `sce_sys/` | Runtime assets and application artwork |
-| `pstube-ps5/scripts/` | SDK setup, build, test and packaging tools |
-| `pstube-ps5/tests/` | Host checks and UI previews |
-| `pstube-ps5/docs/` | Beta guide, verification and feature status |
-| `pstube-ps5/third_party/` | Dependency notices and provenance |
-
-See [Building](docs/BUILDING.md) and [Contributing](CONTRIBUTING.md).
-Fresh-clone console builds still require the documented dependency layout; repository CI
-checks source integrity and portable logic, not firmware compatibility or console performance.
-
-## License
-
-PStube is GPL-3.0-or-later. Imported components retain their required copyright and license
-notices; see [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY.md).
-PStube is independent and is not affiliated with Sony or Google.
+PStube is GPL-3.0-or-later. Third-party components retain their required notices:
+[LICENSE](LICENSE), [THIRD_PARTY.md](THIRD_PARTY.md). PStube is independent of Sony
+and Google and is not an official YouTube client.
