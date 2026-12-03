@@ -1,0 +1,9 @@
+{
+  "repository": "https://github.com/sainsaji/EVO-PLAYER-PS5",
+  "commit": "08bcab5de76cb7507ecc0bc3e1d4bca9bea13788",
+  "file": "projects/evoplayer/media/include/sce/sce_videodec2.h",
+  "sha256": "93b7636683e53e4f00b9a329ffe922d5c5e26dcfad268b3306e70ac281746115",
+  "modified": false,
+  "license": "GPL-3.0-or-later",
+  "native_tool_origin": "BlackBearReloaded ps5-native-app-boilerplate via EVO; notices preserved in reference tree"
+}
