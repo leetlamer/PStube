@@ -1,0 +1,10 @@
+#include "thumbnail_mailbox.h"
+#include <cassert>
+#include <atomic>
+#include <cstdio>
+#include <unistd.h>
+using namespace pstube_native;
+int main(){ThumbnailMailbox box;pthread_t worker;assert(!pthread_create(&worker,nullptr,+[](void* p)->void*{auto& b=*static_cast<ThumbnailMailbox*>(p);for(unsigned i=0;i<128;++i){ThumbnailPacket v;v.id=std::to_string(i);v.bytes.assign(32768,char(i));v.count=v.bytes.size();assert(b.publish(std::move(v)));}return nullptr;},&box));for(unsigned i=0;i<128;){ThumbnailPacket v;if(!box.take(v)){usleep(100);continue;}assert(v.id==std::to_string(i) && v.count==32768);for(char c:v.bytes)assert(c==char(i));++i;}pthread_join(worker,nullptr);
+ThumbnailPacket branding;branding.id="brand";branding.title="Community title";branding.alternative=true;assert(box.publish(std::move(branding)));ThumbnailPacket received;assert(box.take(received) && received.title=="Community title" && !received.count && received.alternative);
+auto mapped=std::make_shared<std::vector<char>>(512*1024,'q');std::weak_ptr<void> lifetime=mapped;ThumbnailPacket external;external.id="mapped";external.external=mapped->data();external.capacity=mapped->size();external.count=20;external.owner=mapped;assert(box.publish(std::move(external)));mapped.reset();assert(!lifetime.expired());{ThumbnailPacket item;assert(box.take(item) && item.count<=item.size() && item.data()[19]=='q');assert(!lifetime.expired());}assert(lifetime.expired());
+ThumbnailMailbox cancelled;ThumbnailPacket first;first.bytes.assign(4,'a');assert(cancelled.publish(std::move(first)));std::atomic<bool> entered{false},rejected{false};struct Context{ThumbnailMailbox* b;std::atomic<bool>* entered;std::atomic<bool>* rejected;} ctx{&cancelled,&entered,&rejected};assert(!pthread_create(&worker,nullptr,+[](void* p)->void*{auto& c=*static_cast<Context*>(p);ThumbnailPacket v;v.bytes.assign(4,'b');*c.entered=true;*c.rejected=!c.b->publish(std::move(v));return nullptr;},&ctx));while(!entered)usleep(100);cancelled.close();pthread_join(worker,nullptr);assert(rejected);puts("PASS: bounded thumbnail byte ownership, ordered handoff and blocked-producer cancellation");}
