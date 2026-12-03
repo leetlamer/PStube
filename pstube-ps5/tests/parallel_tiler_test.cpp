@@ -4,7 +4,7 @@
 int main() {
     ParallelTiler tiler;
     for(unsigned cycle=0;cycle<3;++cycle) {
-        assert(tiler.start());
+        assert(cycle==0?tiler.start():tiler.start(256*1024));
         for(unsigned width:{1920u,3840u}) {
             unsigned height=width==1920?1080:2160;size_t words=tiledWords(width,height);
             std::vector<uint32_t> source((size_t)width*height),destination(words+2,0x7e123456);
