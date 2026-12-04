@@ -1,49 +1,50 @@
-# Native Beta 1.0 feature status
+# PStube Native 1.0.0 features
 
 ## What you can do
 
-- **Watch without advertising:** browse and play YouTube videos without paid Premium membership.
-- **Watch higher-quality video:** choose a maximum source quality of 1080p, 1440p (2K) or 2160p (4K), up to 60 frames per second when available. The current screen output is 1080p SDR, so higher-resolution sources are scaled to fit; HDR and 4K HDMI output are not implemented.
-- **Browse from the couch:** use the PS5 controller with a blue interface, black background, sliding sidebar, larger video cards and animated scrolling.
-- **Explore by category:** Home, Music, Gaming and News, plus search, channels and portrait-format Shorts. Extra results load as you browse where YouTube provides them.
-- **Sign in to Google:** link using a code or QR code, keep saved accounts, and return to your saved sign-in after restarting where the service allows it.
-- **See your library:** subscriptions, channels, playlists, liked videos and account history, plus local favorites and local viewing history.
-- **Browse subscribed channels:** select a channel from the left-hand list and view its videos on the right. Channel pictures are cached to reduce repeat downloads.
-- **Control playback:** play/pause, move backwards or forwards, change source quality and close the video using on-screen controller buttons. Controls hide during normal viewing.
-- **Preview a seek:** see a small storyboard image while choosing a new time, where the video supplies one. L2/R2 move faster; the selected time applies after a short pause in input.
-- **Read video details:** titles, channel details, views, upload dates and ratings when supplied by the service. Optional community dislike counts can be enabled; missing data is not invented.
-- **React to videos:** like, dislike or subscribe while playback continues, with a confirmation message when YouTube accepts the action. Sign-in is required.
-- **Save to a playlist:** add a video to an editable playlist returned for your signed-in account. This action may temporarily leave playback.
-- **Use captions:** turn on available closed captions. Availability and language tracks depend on each video.
-- **Skip sponsor segments:** optional SponsorBlock jumps over community-marked sections, with skip categories, minimum length, notices and colored timeline markers.
-- **Try clearer titles and thumbnails:** optional DeArrow community replacements can reduce misleading titles and preview pictures. Coverage varies by video.
-- **Keep playback timing consistent:** an optional frame-rate correction setting handles 24/30/60-rate timing. It does not change the TV's HDMI refresh mode.
-- **Stream on the console:** video loads progressively into bounded buffers; no PC companion or transcoding server is required.
+- **Watch without ads:** browse and play YouTube videos without a Premium subscription.
+- **Choose clearer video:** select 1080p, 1440p (2K) or 2160p (4K) sources, with up to 60 frames per second where available. Native VP9 decoding uses the console's video-decoder service.
+- **Watch live broadcasts:** live AVC/AAC playback now works, with a separate audio/video timing fix. Live playback is limited to 720p30 and depends on the stream.
+- **Find a channel's live broadcast:** active LIVE cards are placed before uploaded videos when detected, including subscription channel entries that need their true channel ID resolved.
+- **Browse from the couch:** larger rounded cards, readable details, named category rows, a sliding sidebar and smooth scrolling. Hold Up or Down to scroll faster.
+- **Keep browsing:** extra rows and videos load as you approach the end. Loaded thumbnails stay available while moving back through the current section.
+- **See what you have watched:** red progress bars on video thumbnails show saved local progress or the watched percentage supplied by YouTube.
+- **Explore more:** Home, Music, Gaming, News, Live, search and portrait-format Shorts.
+- **Sign in easily:** use a pairing code or QR code; keep saved accounts and return to your sign-in after restarting where the service allows it.
+- **Open your library:** subscriptions, channel lists, playlists, liked videos and account history, plus local favorites and history.
+- **Control playback:** pause/resume, seek, change quality and close the video. Controls hide when unused; L2/R2 seek faster and preview pictures appear when supplied by the video.
+- **Choose what happens next:** switch between Play next, Loop and Stop at end from playback controls. Play next is the default for new settings. Manual exit stops the sequence.
+- **React while watching:** Like, Dislike and Subscribe work without reloading the current video, with confirmation when accepted.
+- **Read more:** open video information and technical-stat panels; see chapters in the seek bar when available.
+- **Use captions and playlists:** turn on available captions and add videos to editable account playlists. Some actions may temporarily leave playback.
+- **Skip sponsor sections:** optional SponsorBlock jumps over community-marked segments, with configurable categories and coloured timeline markers.
+- **Try alternative titles and thumbnails:** optional DeArrow community replacements; availability varies by video.
+- **Adjust networking:** app-only DNS-over-HTTPS and proxy options, with recovery if saved settings cannot connect.
+- **Keep timing consistent:** optional frame-rate corrections for 24/30/60-rate sources. This does not switch the TV's HDMI refresh mode.
+- **Stream entirely on the PS5:** progressive buffered loading; no PC companion or transcoding server.
 
-## How this differs from the older homebrew version
+## Compared with the older homebrew app
 
-| Area | Older software-decoder homebrew | Native Beta 1.0 |
+| Area | Older software-decoder version | PStube Native 1.0.0 |
 |---|---|---|
-| Starting the app | OnionHEN and websrv/Homebrew Launcher | PS5 home-screen application through a compatible native loading setup |
-| Video decoding | Main video decoded by the general-purpose CPU | Uses the PS5 native video-decoder service for VP9 video; audio, image conversion and experimental live AVC still use software paths |
-| Higher resolutions | 1080p recommended; 2K/4K often limited by CPU load | 2K/4K source playback has improved through native decoder testing; performance still depends on the video and console |
-| Viewing experience | Earlier homebrew interface/player | Rebuilt native player, integrated seek controls, preview images, channel rail and portrait playback |
-| Loading more videos | Earlier menu implementation | Row/feed pagination, a moving thumbnail working set and persistent channel-icon cache |
-| Settings | Included DNS/proxy and selectable buffer presets | Native settings focus on quality, content services, accounts and timing; the old DNS/proxy and buffer-preset pages have not been ported |
-| Feature parity | Earlier feature set | Some earlier options, including automatic-next/loop modes and chat/comments, are not part of this release |
+| Starting | OnionHEN and websrv/Homebrew Launcher | Home-screen app through a compatible native loader |
+| Video processing | CPU software decoding | Native VP9 decoder; audio, image conversion and live AVC still use software |
+| Higher-quality sources | Often limited by CPU load above 1080p | Improved 2K/4K source playback on the tested PS5 Pro |
+| Browsing | Earlier menu and thumbnail loading | Named shelves, retained thumbnails, fast held scrolling and watched-progress bars |
+| Playback | Earlier player | Integrated seeking, preview images, chapter marks, info/stats panels and next/loop/stop control |
+| Networking | DNS/proxy options | DNS/proxy options plus shared DNS caching and settings recovery |
 
-## Beta limitations
+## Compatibility and limits
 
-This is a public **beta**, not a finished 1.0 stable release. Some videos can still
-fail or have seek/playback issues. Live is an experimental AVC/AAC path capped at
-720p30, and recent live-crash corrections need wider testing. Live, Shorts and account
-feeds depend on what YouTube returns and may be incomplete. Pagination is bounded to
-1,000 results and 40 rows per browse session. Storyboard previews are supplied by
-YouTube and can be coarse or missing. No HDR, AV1 playback, HDMI auto-refresh switching,
-native 4K screen output, or complete feature parity is claimed.
+Current screen output is **1080p SDR**: higher-resolution sources are scaled to fit.
+HDR, native 4K HDMI output, AV1 playback, HDMI auto-refresh switching and a full
+chat/comments interface are not implemented. Live streams, account feeds, metadata,
+chapter marks, captions and previews depend on what YouTube supplies. Some streams
+can still fail, including during network/DNS interruptions. Browsing is bounded to
+1,000 videos and 40 rows per section. Automatic next plays the next playable item
+in the loaded results and stops when no next item is available.
 
-Tested during development on PS5 Pro firmware 13.00. Other PS5 models, firmware
-versions and native loaders need their own testing. The app does not install a
-jailbreak or change console system files. The tested V163 executable is the baseline
-for this release; the internal interface/log identifier may still say candidate 163.
+Tested on PS5 Pro firmware 13.00. Other PS5 models, firmware and loaders need their
+own validation. The app does not install a jailbreak or modify console system files.
+Internal diagnostics retain build **V171** and `/data/pstube-native-title-v171.log`.
 

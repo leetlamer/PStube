@@ -1,4 +1,4 @@
-# Install PStube Native Beta 1.0
+# Install PStube Native 1.0.0
 
 ## Requirements
 
@@ -18,14 +18,14 @@ installation on other consoles/loaders still needs testing.
 
 ## First native installation
 
-1. Download `PStube-Native-Beta-1.0-Full.zip` and verify it against `SHA256SUMS`.
+1. Download `PStube-Native-1.0.0-Full.zip` and verify it against `SHA256SUMS`.
 2. Extract it. Copy the **complete** `homebrew/PPSA99921` folder to `/data/homebrew/PPSA99921`.
    Keep `eboot.bin`, `sce_module/libc.prx`, `sce_sys/param.json`, `sce_sys/icon0.png`
    and `fixtures/pstube-ca.pem` together in that layout.
 3. Register/refresh that application using your compatible native loader's documented
    application installation function. Loader controls vary; copying files alone does
    not necessarily create a home-screen entry. Ensure PPSA99921 is not used by another app.
-4. Launch **PStube Native Beta 1.0** from the PS5 home screen. An existing test entry
+4. Launch **PStube Native 1.0.0** from the PS5 home screen. An existing test entry
    may retain the name **PStube Native Decoder Test**.
 
 Do not install from a different app's title metadata or copy anything into console
@@ -35,7 +35,7 @@ signed Sony package. Do not execute `eboot.bin` as a Payload Manager/websrv ELF.
 ## Update an already registered native test installation
 
 1. Close PStube completely.
-2. Download `PStube-Native-Beta-1.0-Update.zip` and verify its checksum.
+2. Download `PStube-Native-1.0.0-Update.zip` and verify its checksum.
 3. Copy only its `homebrew/PPSA99921/eboot.bin` over `/data/homebrew/PPSA99921/eboot.bin`.
 4. Keep the existing runtime, CA file and registered title metadata. Relaunch the app.
 
@@ -47,8 +47,8 @@ restored. No saved sign-ins or console logs are included in this release.
 
 ## Report a problem
 
-Include the internal build (163), console model, firmware/loader version, video ID,
+Include the internal build (171), console model, firmware/loader version, video ID,
 source resolution and the steps that caused the issue. The app writes
-`/data/pstube-native-title-v163.log`. Review logs before posting: account information,
+`/data/pstube-native-title-v171.log`. Review logs before posting: account information,
 signed media links or personal browsing details may be present. Do not post account
 files or access tokens. Older releases remain available for rollback.
