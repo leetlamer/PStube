@@ -25,6 +25,7 @@ public:
     void roundImageTop(const Image& value,Rect view,int radius,uint32_t outside);
     void roundedImage(const Image& value,Rect view,int radius,uint32_t outside);
     void rect(int x,int y,int width,int height,uint32_t color);
+    void centeredBoldText(const std::string& value,Rect box,int size,uint32_t color);
     void text(const std::string& value,int x,int y,int size,uint32_t color,int width=1800,int lines=1);
     void image(const Image& value,Rect view);
     unsigned loadIcons();
@@ -42,6 +43,7 @@ enum Menu {Home=0,Search,Subscriptions,Channels,AccountHistory,Playlists,Liked,M
 constexpr int MenuCount=15;
 const char* menuLabel(int index);
 struct BrowseView {
+    bool contentHidden=false;
     int menu=0;bool sidebar=false;
     std::vector<int> menuItems;std::string buildLabel,controlHint;bool guestOnly=false;
     std::string heading="Home",subtitle,status,toast;

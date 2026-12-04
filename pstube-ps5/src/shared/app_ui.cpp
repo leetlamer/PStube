@@ -1,3 +1,4 @@
+#include "../card_progress.h"
 #include "app_ui.h"
 #include "../generated/smarttube_icons.h"
 #include "login_qr.h"
@@ -89,6 +90,13 @@ void Canvas::roundedImage(const Image& value,Rect view,int radius,uint32_t outsi
     for(int y=0;y<view.h;++y){int dy=y<r?r-1-y:y>=view.h-r?y-(view.h-r):0;int inset=dy?(int)std::ceil(r-std::sqrt(double(r*r-dy*dy))):0;
         rect(view.x,view.y+y,inset,1,outside);rect(view.x+view.w-inset,view.y+y,inset,1,outside);}
 }
+void Canvas::centeredBoldText(const std::string& value,Rect box,int size,uint32_t color) {
+    if(!impl_->loaded || size<8 || size>80)return;
+    int width=0,top=size,bottom=0;
+    for(size_t p=0;p<value.size();) {auto& glyph=impl_->glyph(codepoint(value,p),size);width+=glyph.advance;top=std::min(top,size+glyph.top);bottom=std::max(bottom,size+glyph.top+glyph.height);}
+    int x=box.x+(box.w-width-1)/2,y=box.y+(box.h-(bottom-top))/2-top;
+    text(value,x,y,size,color,width+2);text(value,x+1,y,size,color,width+2);
+}
 void Canvas::text(const std::string& value,int x,int y,int size,uint32_t color,int width,int lines) {
     if(!impl_->loaded || size<8 || size>80 || lines<1) return;
     x+=originX_;y+=originY_;const int start=x,right=x+width;int line=0;
@@ -106,7 +114,7 @@ void Canvas::text(const std::string& value,int x,int y,int size,uint32_t color,i
     }
 }
 unsigned Canvas::loadIcons() {
-    const char* names[]={"icon_home","icon_subscriptions","icon_channels","icon_history","icon_playlist","icon_music","icon_gaming","icon_live","icon_news","icon_shorts","icon_settings","action_search","action_channel","action_chat","action_playlist_add","action_subscribe","action_video_stats","action_screen_off","settings_dearrow","lb_ic_play","lb_ic_pause","lb_ic_skip_next","lb_ic_skip_previous","lb_ic_thumb_up","lb_ic_thumb_down","lb_ic_cc"};
+    const char* names[]={"icon_home","icon_subscriptions","icon_channels","icon_history","icon_playlist","icon_music","icon_gaming","icon_live","icon_news","icon_shorts","icon_settings","action_search","action_channel","action_chat","action_playlist_add","action_subscribe","action_video_stats","action_screen_off","settings_dearrow","lb_ic_play","lb_ic_pause","lb_ic_skip_next","lb_ic_skip_previous","lb_ic_thumb_up","lb_ic_thumb_down","lb_ic_cc","action_info"};
     impl_->icons.clear();for(auto name:names) {const auto* asset=embeddedIcon(name);if(!asset) continue;int w=0,h=0,n=0;if(!stbi_info_from_memory(asset->data,(int)asset->size,&w,&h,&n) || w<1 || h<1 || w>512 || h>512) continue;auto* data=stbi_load_from_memory(asset->data,(int)asset->size,&w,&h,&n,4);if(!data) continue;
         if(w>0 && h>0 && w<=512 && h<=512) {Image image;image.width=image.height=64;image.pixels.resize(4096);for(int y=0;y<64;++y) for(int x=0;x<64;++x) {auto* pixel=data+((size_t)(y*h/64)*w+x*w/64)*4;image.pixels[y*64+x]=((uint32_t)pixel[3]<<24)|((uint32_t)pixel[0]<<16)|((uint32_t)pixel[1]<<8)|pixel[2];}impl_->icons.emplace(name,std::move(image));}stbi_image_free(data);
     }return (unsigned)impl_->icons.size();
@@ -200,6 +208,7 @@ void drawBrowse(Canvas& c,const BrowseView& v) {
     const char* menuIcons[]={"icon_home","action_search","icon_subscriptions","icon_channels","icon_history","icon_playlist","lb_ic_thumb_up","icon_music","icon_gaming","icon_live","icon_news","icon_shorts","icon_playlist","icon_history","icon_settings"};
     for(int slot=0;slot<(v.menuItems.empty()?MenuCount:(int)v.menuItems.size());++slot) {int i=v.menuItems.empty()?slot:v.menuItems[slot];if(i<0 || i>=MenuCount)continue;int y=209+slot*46;if(v.menu==i) {c.rect(30,y-5,246,43,v.sidebar?0xffeeeeee:0xff343434);c.rect(30,y-5,5,43,red);}c.icon(menuIcons[i],{47,y+8,26,26},v.menu==i && v.sidebar?0xff161616:white);c.text(menuLabel(i),84,y+4,24,v.menu==i && v.sidebar?0xff161616:(v.menu==i?white:muted),187);}
     c.text(v.buildLabel.empty()?"PStube PS5 · Beta 0.20":v.buildLabel,48,970,19,muted,225);c.text("OPTIONS  Exit",48,1006,19,muted,225);
+    if(v.contentHidden){c.origin(0);return;}
     c.origin(shift);c.text(v.heading,354,65,42,white,1400);c.text(v.subtitle,356,123,23,muted,1480);
     if(v.linked) c.text((v.accountName.empty()?"YouTube account":v.accountName)+" logged in",1320-shift,64,24,white,490,2);
     const int clipLeft=320+shift;c.clip({clipLeft,165,1900-clipLeft,760});
@@ -209,12 +218,13 @@ void drawBrowse(Canvas& c,const BrowseView& v) {
         c.roundedRect({x-4,y-4,w+8,h+8},22,border);c.roundedRect({x,y,w,h},18,0xff171717);
         auto image=v.thumbnails.find(item.id);if(image!=v.thumbnails.end() && image->second) c.roundImageTop(*image->second,{x,y,w,ih},18,border);
         else {c.roundedRect({x,y,w,ih},18,0xff202020);c.playIcon(x+w/2-18,y+ih/2-18,36,muted);}
+        if(auto percent=cardProgressPercent(item,v.library)){c.rect(x+4,y+ih-7,w-8,5,0xff5a5a5a);c.rect(x+4,y+ih-7,(w-8)*int(percent)/100,5,0xffff3030);}
         if(focused) c.marquee(item.title,x+14,y+ih+6,25,white,w-28,v.selectedSeconds);else c.text(item.title,x+14,y+ih+6,25,white,w-28);
         c.text(item.channel+(item.subscribers.empty()?"":" · "+item.subscribers),x+14,y+ih+38,21,muted,w-28);
         c.text(item.views+(item.published.empty()?"":(item.views.empty()?"":" · ")+item.published),x+14,y+ih+65,19,muted,w-28);
         c.icon("lb_ic_thumb_up",{x+14,y+ih+96,19,19},muted);c.text(item.likes.empty()?"—":item.likes,x+36,y+ih+92,19,muted,w/3);
         c.icon("lb_ic_thumb_down",{x+w/2,y+ih+96,19,19},muted);c.text(item.dislikes.empty()?"—":item.dislikes,x+w/2+22,y+ih+92,19,muted,w/3);
-        if(!item.badge.empty()) {c.roundedRect({x+w-88,y+ih-29,80,23},5,0xff171717);c.text(item.badge,x+w-82,y+ih-28,16,white,74);}
+        if(item.badge=="LIVE" || item.badge=="Live" || item.badge=="LIVE NOW"){c.roundedRect({x+w-100,y+ih-40,88,30},6,0xffcc1624);c.centeredBoldText("LIVE",{x+w-100,y+ih-40,88,30},21,white);}else if(!item.badge.empty()) {c.roundedRect({x+w-88,y+ih-29,80,23},5,0xff171717);c.text(item.badge,x+w-82,y+ih-28,16,white,74);}
     };
     if(v.channelList && !v.channelRail.empty()) {
         int first=std::max(0,int(std::floor(v.channelOffset))-1),last=std::min(int(v.channelRail.size()),first+10);

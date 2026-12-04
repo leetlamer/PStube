@@ -21,12 +21,20 @@ const Json* path(const Json* node,std::initializer_list<const char*> parts) {
     return node;
 }
 bool liveBadge(const Json& node,unsigned depth=0) {
-    if(depth>12) return false;
+    if(depth>20) return false;
     const auto style=node.string("style");
     if(style=="LIVE" || style=="BADGE_STYLE_TYPE_LIVE_NOW" || node.string("iconType")=="LIVE") return true;
     if(const auto* flag=node.get("isLive")) if(flag->type==Json::Bool && flag->text=="true") return true;
+    if(node.string("badgeStyle")=="THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE" || node.string("iconName")=="LIVE")return true;
+    if(const auto* flag=node.get("isLiveNow"))if(flag->type==Json::Bool && flag->text=="true")return true;
+    for(const char* renderer:{"thumbnailBadgeViewModel","metadataBadgeRenderer"})if(const auto* badge=node.get(renderer)){auto label=badge->string("text");if(label.empty())label=badge->string("label");if(label=="LIVE" || label=="LIVE NOW" || label=="Live")return true;}
     for(const auto& child:node.children) if(liveBadge(child,depth+1)) return true;
     return false;
+}
+unsigned watchedPercent(const Json& node,unsigned depth=0) {
+    if(depth>20)return 0;
+    if(const auto* overlay=node.get("thumbnailOverlayResumePlaybackRenderer")){auto value=overlay->integer("percentDurationWatched");return unsigned(std::max<int64_t>(0,std::min<int64_t>(100,value)));}
+    for(const auto& child:node.children){auto value=watchedPercent(child,depth+1);if(value)return value;}return 0;
 }
 void videos(const Json& node,std::vector<Video>& output,unsigned depth) {
     if(depth>64 || output.size()>=200) return;
@@ -78,7 +86,7 @@ void videos(const Json& node,std::vector<Video>& output,unsigned depth) {
                     if(!video.badge.empty()) break;
                 }
             }
-            if(liveBadge(node)) video.badge="LIVE";
+            if(liveBadge(node)) video.badge="LIVE";else video.watchedPercent=watchedPercent(node);
             if(video.badge.size()>16) video.badge.clear();
             if(video.channel.empty()) {
                 if(const auto* rows=path(&node,{"metadata","lockupMetadataViewModel","metadata","contentMetadataViewModel","metadataRows"})) {
