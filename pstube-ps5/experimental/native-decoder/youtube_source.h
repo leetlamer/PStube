@@ -6,8 +6,11 @@
 #include "../../src/seek_preview.h"
 #include <memory>
 #include "feature_stream.h"
+#include "player_response_stream.h"
+#include "native_service_state.h"
 namespace pstube_native {
-inline std::string NativeAccessToken,NativePlaybackError,NativeVideoDescription,NativeStoryboardSpec,NativeStoryboardVideoId;
+inline bool NativePlaybackCompleted=false;
+inline std::string NativeAccessToken,NativePlaybackError,NativeStoryboardSpec,NativeStoryboardVideoId;
 inline smarttube::Video NativeLastVideoInfo;
 struct YouTubeSelection {smarttube::Video metadata;std::string description,storyboard,liveUrl;std::string videoUrl,audioUrl,agent;uint64_t videoBytes=0,audioBytes=0;int width=0,height=0,fps=0,videoItag=0,audioItag=0;int64_t durationUs=0;};
 inline void updateNativeStoryboard(const YouTubeSelection& source){if(!source.storyboard.empty()){NativeStoryboardSpec=source.storyboard;NativeStoryboardVideoId=source.metadata.id;}else if(NativeStoryboardVideoId!=source.metadata.id){NativeStoryboardSpec.clear();NativeStoryboardVideoId=source.metadata.id;}}
@@ -30,7 +33,7 @@ inline bool ytFetch(const smarttube::Request& request,std::string& body,Log log,
     curl_easy_setopt(curl,CURLOPT_CONNECTTIMEOUT,std::min(10L,std::max(1L,timeoutSeconds)));curl_easy_setopt(curl,CURLOPT_TIMEOUT,std::max(1L,timeoutSeconds));curl_easy_setopt(curl,CURLOPT_WRITEFUNCTION,streamedWrite?streamedWrite:ytBoundedDocument);curl_easy_setopt(curl,CURLOPT_WRITEDATA,streamedWrite?streamedContext:static_cast<void*>(&response));
     if(cancel){curl_easy_setopt(curl,CURLOPT_NOPROGRESS,0L);curl_easy_setopt(curl,CURLOPT_XFERINFODATA,cancel);curl_easy_setopt(curl,CURLOPT_XFERINFOFUNCTION,+[](void* opaque,curl_off_t,curl_off_t,curl_off_t,curl_off_t)->int{return static_cast<std::atomic<bool>*>(opaque)->load()?1:0;});}
     if(diagnostic)log("catalog_fetch_stage stage=perform_begin compression=0");
-    CURLcode rc=curl_easy_perform(curl);if(diagnostic)log("catalog_fetch_stage stage=perform_end curl_rc=%d bytes=%zu",static_cast<int>(rc),body.size());long status=0,verify=-1;curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);curl_easy_getinfo(curl,CURLINFO_SSL_VERIFYRESULT,&verify);
+    CURLcode route=nativeNetwork(curl);CURLcode rc=route==CURLE_OK?curl_easy_perform(curl):route;if(diagnostic)log("catalog_fetch_stage stage=perform_end curl_rc=%d bytes=%zu",static_cast<int>(rc),body.size());long status=0,verify=-1;curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);curl_easy_getinfo(curl,CURLINFO_SSL_VERIFYRESULT,&verify);
     curl_slist_free_all(headers);curl_easy_cleanup(curl);log("youtube_api curl_rc=%d http_status=%ld tls_verify=%ld bytes=%zu response_limit=%zu oversized=%d",static_cast<int>(rc),status,verify,body.size(),responseLimit,response.exceeded);return rc==CURLE_OK && status==200 && verify==0;
 }
 struct NativeCommunityCounts{std::string likes,dislikes,views;};
@@ -75,16 +78,18 @@ inline bool loadTestVideoId(char (&id)[12],Log log){
     if(!ok){log("youtube_test_source invalid_config=1");return false;}
     memcpy(id,bytes,11);id[11]=0;log("youtube_test_source id=%s configured=1",id);return true;
 }
-inline bool resolveYouTube(YouTubeSelection& selection,Log log,const char* videoId="aqz-KE-bpKQ",unsigned maxHeight=1440){std::string visitor,error;NativePlaybackError.clear();selection={};NativeLastVideoInfo={};NativeVideoDescription.clear();
+inline bool NativeResolveTransient=false;inline std::string NativeTvVisitor;
+inline bool resolveYouTubeOnce(YouTubeSelection& selection,Log log,const char* videoId="aqz-KE-bpKQ",unsigned maxHeight=1440){std::string visitor=NativeTvVisitor,error;NativePlaybackError.clear();NativeResolveTransient=false;selection={};NativeLastVideoInfo={};NativeVideoDescription.clear();
     if(maxHeight!=1080 && maxHeight!=1440 && maxHeight!=2160)return false;unsigned maxWidth=maxHeight==2160?3840:maxHeight==1440?2560:1920;
     if(!validTestVideoId(videoId)){log("youtube_test_source invalid_id=1");return false;}
     if(NativeFeaturesVideoId!=videoId){NativeFeaturesVideoId=videoId;NativeFeatures={};NativeNextFetched=false;NativeChannelImage.reset();NativeCaptions.clear();NativeCaptionIndex=-1;NativeFeatureStatus.clear();NativeOpenChannel.clear();}
     log("youtube_cpp_runtime_probe begin=1");smarttube::Json sanity;if(!smarttube::parseJson("{\"ok\":true}",sanity,error))return false;log("youtube_cpp_runtime_probe ok=1");
     // Player responses carry server-issued visitor context; avoid allocating a whole search catalog in the native probe.
-    for(unsigned attempt=0;attempt<smarttube::AnonymousProfiles+1;++attempt){unsigned profile=attempt?attempt-1:0;auto request=smarttube::anonymousPlayerRequest(videoId,profile,visitor);if(profile==0 && !NativeAccessToken.empty())request.authorization="Bearer "+NativeAccessToken;std::string body;smarttube::Json json;
-        if(!ytFetch(request,body,log) || !smarttube::parseJson(body,json,error)){log("youtube_profile_parse profile=%u ok=0",profile);continue;}
-        if(auto* context=json.get("responseContext")){std::string issued=context->string("visitorData");if(!issued.empty() && issued.size()<=8192)visitor=issued;}
-        NativeFeatures.player(json);auto info=smarttube::playerInfo(json);log("youtube_profile profile=%s status=%.80s streams=%zu reason=%.180s",smarttube::anonymousProfileName(profile),info.status.c_str(),info.streams.size(),info.reason.c_str());if(info.status=="OK" && info.live && !info.hls.empty()){selection.liveUrl=info.hls;selection.agent=request.userAgent;selection.metadata.id=videoId;selection.metadata.title=info.title;NativeFeatures.apply(selection.metadata);NativeLastVideoInfo=selection.metadata;log("native_live_manifest_detected supported_playback=1 experimental_avc_aac=1");return true;}if(info.status!="OK"){NativePlaybackError=info.reason.empty()?info.status:info.reason;continue;}int v=-1,a=-1,vs=-1,as=-1;unsigned signature=0;
+    for(unsigned attempt=0;attempt<smarttube::AnonymousProfiles+1;++attempt){unsigned profile=attempt?attempt-1:0;auto request=smarttube::anonymousPlayerRequest(videoId,profile,visitor);if(profile==0 && !NativeAccessToken.empty())request.authorization="Bearer "+NativeAccessToken;std::string body;PlayerResponseStream parser;log("youtube_profile_begin profile=%u streaming_response=1",profile);
+        bool fetched=ytFetch(request,body,log,nullptr,PlayerResponseStream::WireLimit,PlayerResponseStream::write,&parser);bool parsed=fetched && parser.finish();log("youtube_player_document fetched=%d parsed=%d wire_bytes=%zu retained_max=%zu discarded_objects=%u",fetched,parsed,parser.received,parser.maxRetained,parser.oversized);smarttube::Json json=std::move(parser.root);
+        if(!parsed){log("youtube_profile_parse profile=%u ok=0",profile);continue;}
+        if(auto* context=json.get("responseContext")){std::string issued=context->string("visitorData");if(!issued.empty() && issued.size()<=8192){visitor=issued;if(profile==0)NativeTvVisitor=issued;}}
+        NativeFeatures.player(json);auto info=smarttube::playerInfo(json);log("youtube_profile profile=%s status=%.80s streams=%zu reason=%.180s",smarttube::anonymousProfileName(profile),info.status.c_str(),info.streams.size(),info.reason.c_str());if(info.status=="OK" && info.live && !info.hls.empty()){selection.liveUrl=info.hls;selection.agent=request.userAgent;selection.metadata.id=videoId;selection.metadata.title=info.title;NativeFeatures.apply(selection.metadata);NativeLastVideoInfo=selection.metadata;log("native_live_manifest_detected supported_playback=1 experimental_avc_aac=1");return true;}if(info.status!="OK"){if(info.reason.find("reload")!=std::string::npos){NativeResolveTransient=true;if(attempt==0)sceKernelUsleep(250000);}NativePlaybackError=info.reason.empty()?info.status:info.reason;continue;}int v=-1,a=-1,vs=-1,as=-1;unsigned signature=0;
         for(size_t i=0;i<info.streams.size();++i){const auto& s=info.streams[i];if(s.requiresSignature){++signature;continue;}if(!s.adaptive || s.url.compare(0,8,"https://"))continue;
             bool vp9=s.mime.find("vp9")!=std::string::npos || s.mime.find("vp09")!=std::string::npos;bool hdr=s.mime.find("vp09.02")!=std::string::npos || s.mime.find("vp9.2")!=std::string::npos;
             if(vp9 && !hdr && s.mime.find("video/webm")!=std::string::npos && s.height>=360 && s.height<=static_cast<int>(maxHeight) && s.width>0 && s.width<=static_cast<int>(maxWidth) && s.fps>0 && s.fps<=60 && ytLength(json,s.itag,s.url)){int score=s.height*100+s.fps;if(score>vs){vs=score;v=static_cast<int>(i);}}
@@ -100,6 +105,12 @@ inline bool resolveYouTube(YouTubeSelection& selection,Log log,const char* video
         log("youtube_selected video_itag=%d audio_itag=%d width=%d height=%d fps=%d video_bytes=%llu audio_bytes=%llu",video.itag,audio.itag,video.width,video.height,video.fps,(unsigned long long)candidate.videoBytes,(unsigned long long)candidate.audioBytes);if(candidate.height>selection.height || (candidate.height==selection.height && candidate.fps>selection.fps))selection=std::move(candidate);
         if(selection.height==static_cast<int>(maxHeight)){NativePlaybackError.clear();if(NativeBrandingTitles.count(selection.metadata.id))selection.metadata.title=NativeBrandingTitles[selection.metadata.id];NativeLastVideoInfo=selection.metadata;NativeVideoDescription=selection.description;updateNativeStoryboard(selection);return true;}
     }if(selection.height>0){NativePlaybackError.clear();if(NativeBrandingTitles.count(selection.metadata.id))selection.metadata.title=NativeBrandingTitles[selection.metadata.id];NativeLastVideoInfo=selection.metadata;NativeVideoDescription=selection.description;updateNativeStoryboard(selection);return true;}return false;
+}
+inline bool resolveYouTube(YouTubeSelection& selection,Log log,const char* videoId="aqz-KE-bpKQ",unsigned maxHeight=1440){
+    if(resolveYouTubeOnce(selection,log,videoId,maxHeight))return true;
+    if(!NativeResolveTransient)return false;
+    log("youtube_resolve_retry transient=1 maximum_retries=1");sceKernelUsleep(250000);
+    return resolveYouTubeOnce(selection,log,videoId,maxHeight);
 }
 inline bool probeYouTubeVideo(DecoderApi& api,NativePresenter& presenter,const YouTubeSelection& source,Log log,uint64_t (*clockUs)()){
     HttpRangeReader reader(log,source.videoBytes);reader.setRecoveryRetries(2);reader.setByteBudget(32u*1024*1024);bool ok=reader.openHttps(source.videoUrl.c_str(),"/app0/fixtures/pstube-ca.pem",source.agent.c_str());log("youtube_media_source_open ok=%d",ok);auto* bytes=ok?static_cast<uint8_t*>(av_malloc(65536)):nullptr;
@@ -259,9 +270,9 @@ inline bool probeMovingYouTubeVideo(DecoderApi& api,NativePresenter& presenter,c
         log("youtube_steady_clock_metrics enabled=%d max_drift_us=%llu",steadyClock,(unsigned long long)sink.maxClockDrift);
         if(captureAudit && ok){
 #ifdef PSTUBE_HTTP_HOST
-            ok=audit.save("/tmp/pstube-native-v163-source.ivf","/tmp/pstube-native-v163-pictures.bin");
+            ok=audit.save("/tmp/pstube-native-v171-source.ivf","/tmp/pstube-native-v171-pictures.bin");
 #else
-            ok=audit.save("/data/pstube-native-v163-source.ivf","/data/pstube-native-v163-pictures.bin");
+            ok=audit.save("/data/pstube-native-v171-source.ivf","/data/pstube-native-v171-pictures.bin");
 #endif
         }
         if(diagnosticReady){
@@ -270,7 +281,7 @@ inline bool probeMovingYouTubeVideo(DecoderApi& api,NativePresenter& presenter,c
 #else
             const char* captureRoot="/data/";
 #endif
-            char encodedPath[160],samplePath[160];snprintf(encodedPath,sizeof(encodedPath),"%spstube-native-v163-audit-%03u-%s-source.ivf",captureRoot,diagnosticIndex,diagnosticTag);snprintf(samplePath,sizeof(samplePath),"%spstube-native-v163-audit-%03u-%s-pictures.bin",captureRoot,diagnosticIndex,diagnosticTag);
+            char encodedPath[160],samplePath[160];snprintf(encodedPath,sizeof(encodedPath),"%spstube-native-v171-audit-%03u-%s-source.ivf",captureRoot,diagnosticIndex,diagnosticTag);snprintf(samplePath,sizeof(samplePath),"%spstube-native-v171-audit-%03u-%s-pictures.bin",captureRoot,diagnosticIndex,diagnosticTag);
             bool saved=audit.save(encodedPath,samplePath,true);log("youtube_diagnostic_saved index=%u ok=%d playback_ok=%d requested_us=%lld",diagnosticIndex,saved,ok,(long long)minimumPts);
         }
         bool auditClosed=audit.close();bool released=decoded.close();if(retryLowerResolution)*retryLowerResolution=released && auditClosed && audioOk && streamOk && decoded.canRetryLowerResolution();ok=ok && released && auditClosed;
@@ -350,7 +361,7 @@ struct PlaybackSourceCache {
 #endif
 namespace pstube_native {
 inline bool probeRealYouTube(DecoderApi& api,NativePresenter& presenter,Log log,uint64_t (*clockUs)(),bool baseline=true,unsigned startHeight=2160,int64_t startPosition=130000000,int64_t* resumePosition=nullptr,const char* selectedVideoId=nullptr){
-    char videoId[12];if(selectedVideoId){if(!validTestVideoId(selectedVideoId))return false;memcpy(videoId,selectedVideoId,12);}else if(!loadTestVideoId(videoId,log))return false;
+    NativePlaybackCompleted=false;char videoId[12];if(selectedVideoId){if(!validTestVideoId(selectedVideoId))return false;memcpy(videoId,selectedVideoId,12);}else if(!loadTestVideoId(videoId,log))return false;
     presenter.setParallelPresentation(true);presenter.setPrepareBeforeDeadline(true);presenter.setMotionReference(baseline,false);presenter.setFilteredScaling(false);
     bool ok=true;
     int64_t position=startPosition;unsigned interactiveHeight=startHeight;bool finished=false,recoveredDecode=false;PlaybackSourceCache sources;int previousSlot=-1;
@@ -379,7 +390,7 @@ inline bool probeRealYouTube(DecoderApi& api,NativePresenter& presenter,Log log,
         bool arenaClosed=!pass || arena.close();ok=arenaClosed && ok;
         if(resumePosition && lastPresented>=0)*resumePosition=mediaEnded?0:lastPresented;
 #ifndef PSTUBE_HTTP_HOST
-        if(ok && mediaEnded){ok=presenter.completionBanner();if(ok)sceKernelUsleep(1500000);}
+        if(ok && mediaEnded)NativePlaybackCompleted=true;
 #endif
         if(pass>=2 && !ok && retryLower && arenaClosed && selection.height>1440 && !recoveredDecode){recoveredDecode=true;position=lastPresented>=0?lastPresented:requested;interactiveHeight=1440;ok=true;log("youtube_decode_recovery requested_height=1440 resume_us=%lld failed_height=%d cleanup_complete=1 retry=1",(long long)position,selection.height);continue;}
         if(ok)previousSlot=static_cast<int>(slot);
@@ -400,7 +411,7 @@ inline bool probeRealYouTube(DecoderApi& api,NativePresenter& presenter,Log log,
 #else
             const char* prefix="/data/";
 #endif
-            char from[128],to[128];for(const char* suffix:{"source.ivf","pictures.bin"}){snprintf(from,sizeof(from),"%spstube-native-v163-%s",prefix,suffix);snprintf(to,sizeof(to),"%spstube-native-v163-first-%s",prefix,suffix);int rc=rename(from,to);log("youtube_repeat_audit_preserved rc=%d file=%s",rc,suffix);if(rc)ok=false;}
+            char from[128],to[128];for(const char* suffix:{"source.ivf","pictures.bin"}){snprintf(from,sizeof(from),"%spstube-native-v171-%s",prefix,suffix);snprintf(to,sizeof(to),"%spstube-native-v171-first-%s",prefix,suffix);int rc=rename(from,to);log("youtube_repeat_audit_preserved rc=%d file=%s",rc,suffix);if(rc)ok=false;}
         }
         log("youtube_resolution_stage_result pass=%u height=%d fps=%d ok=%d",pass,selection.height,selection.fps,ok);
     }

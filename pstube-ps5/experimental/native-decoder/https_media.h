@@ -15,7 +15,7 @@ inline CURLcode tlsProbe(Log log,const char* url,const char* ca,const char* labe
     curl_easy_setopt(curl,CURLOPT_PROTOCOLS_STR,"https");curl_easy_setopt(curl,CURLOPT_FOLLOWLOCATION,0L);curl_easy_setopt(curl,CURLOPT_PROXY,"");
     curl_easy_setopt(curl,CURLOPT_CAINFO,ca);curl_easy_setopt(curl,CURLOPT_SSL_VERIFYPEER,1L);curl_easy_setopt(curl,CURLOPT_SSL_VERIFYHOST,2L);
     curl_easy_setopt(curl,CURLOPT_CONNECTTIMEOUT,10L);curl_easy_setopt(curl,CURLOPT_TIMEOUT,20L);
-    CURLcode rc=curl_easy_perform(curl);long verify=-1;curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);curl_easy_getinfo(curl,CURLINFO_SSL_VERIFYRESULT,&verify);curl_easy_cleanup(curl);
+    CURLcode route=nativeNetwork(curl);CURLcode rc=route==CURLE_OK?curl_easy_perform(curl):route;long verify=-1;curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);curl_easy_getinfo(curl,CURLINFO_SSL_VERIFYRESULT,&verify);curl_easy_cleanup(curl);
     log("remote_tls_probe label=%s curl_rc=%d status=%ld verify_result=%ld verify_peer=1 verify_host=2",label,static_cast<int>(rc),status,verify);return rc;
 }
 inline bool configureFixture(HttpStream& stream){return stream.configureRemote("/app0/fixtures/pstube-ca.pem",RemoteOffset,RemoteWireBytes,RemoteMediaBytes,RemoteCrc);}

@@ -1,0 +1,9 @@
+#include "live_allocation_pool.h"
+#include <cassert>
+#include <cstdlib>
+#include <cstdio>
+#include <vector>
+using namespace pstube_native;
+void* worker(void*){for(unsigned i=0;i<300;++i){void* p=liveAllocationPool.fallback(65536+(i%8)*4096);assert(p && !(uintptr_t(p)&63));memset(p,0x37,65536);void* bigger=nullptr;assert(liveAllocationPool.resize(p,200000,bigger) && bigger);for(unsigned j=0;j<65536;++j)assert(static_cast<unsigned char*>(bigger)[j]==0x37);assert(liveAllocationPool.release(bigger));}return nullptr;}
+int main(){void* base=nullptr;assert(!posix_memalign(&base,16384,LiveAllocationPool::Bytes) && liveAllocationPool.bind(base));assert(!liveAllocationPool.fallback(SIZE_MAX));assert(!liveAllocationPool.fallback(65536,32768));int foreign=0;void* out=nullptr;assert(!liveAllocationPool.resize(&foreign,99999,out));void* p=liveAllocationPool.fallback(65536);assert(p && !liveAllocationPool.unbind());memset(p,0x57,65536);assert(liveAllocationPool.resize(p,1,out) && out==p);assert(liveAllocationPool.resize(p,SIZE_MAX,out) && !out);assert(static_cast<unsigned char*>(p)[0]==0x57);assert(liveAllocationPool.release(p));
+ pthread_t threads[3];for(auto& thread:threads)assert(!pthread_create(&thread,nullptr,worker,nullptr));for(auto thread:threads)assert(!pthread_join(thread,nullptr));assert(liveAllocationPool.live==0);std::vector<void*> entries;for(;;){void* next=liveAllocationPool.fallback(1024*1024);if(!next)break;entries.push_back(next);}assert(entries.size()==64);for(auto item:entries)assert(liveAllocationPool.release(item));assert(liveAllocationPool.live==0 && liveAllocationPool.invalid==0 && liveAllocationPool.unbind());free(base);assert(!liveAllocationPool.fallback(65536));puts("PASS: bounded live pool alignment, failed grow preservation, exact ownership, concurrent grow/copy/free, exhaustion and clean unbind");}

@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include "packet_arena.h"
+#include "live_allocation_pool.h"
 #include <errno.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -85,16 +86,18 @@ inline bool runMemorySanity(Log log){
 #ifdef PSTUBE_NATIVE_ALLOC_AUDIT
 extern "C" {
 void __real_free(void*);void __real_av_free(void*);
-void __wrap_free(void* p){if(!pstube_native::packetArena.release(p))__real_free(p);}
-void __wrap_av_free(void* p){if(!pstube_native::packetArena.release(p))__real_av_free(p);}
+void __wrap_free(void* p){if(!pstube_native::liveAllocationPool.release(p) && !pstube_native::packetArena.release(p))__real_free(p);}
+void __wrap_av_free(void* p){if(!pstube_native::liveAllocationPool.release(p) && !pstube_native::packetArena.release(p))__real_av_free(p);}
 void* __real_av_malloc(size_t);void* __real_av_mallocz(size_t);void* __real_av_realloc(void*,size_t);void* __real_av_realloc_f(void*,size_t,size_t);
 int __real_posix_memalign(void**,size_t,size_t);void* __real_realloc(void*,size_t);
-void* __wrap_av_malloc(size_t n){void* p=__real_av_malloc(n);pstube_native::recordAllocation(0,n,!p,errno);return p;}
-void* __wrap_av_mallocz(size_t n){void* p=__real_av_mallocz(n);pstube_native::recordAllocation(1,n,!p,errno);return p;}
+void* __wrap_av_malloc(size_t n){void* p=n>=32768?pstube_native::liveAllocationPool.ownedNew(n):nullptr;if(p)return p;p=__real_av_malloc(n);pstube_native::recordAllocation(0,n,!p,errno);if(!p)p=pstube_native::liveAllocationPool.fallback(n);return p;}
+void* __wrap_av_mallocz(size_t n){void* p=n>=32768?pstube_native::liveAllocationPool.ownedNew(n):nullptr;if(p){memset(p,0,n);return p;}p=__real_av_mallocz(n);pstube_native::recordAllocation(1,n,!p,errno);if(!p){p=pstube_native::liveAllocationPool.fallback(n);if(p)memset(p,0,n);}return p;}
 void* __wrap_av_realloc(void* old,size_t n){
-    void* arena=nullptr;if(pstube_native::packetArena.reallocate(old,n,arena))return arena;
+    void* arena=nullptr;if(pstube_native::liveAllocationPool.resize(old,n,arena))return arena;if(pstube_native::packetArena.reallocate(old,n,arena))return arena;
+    void* owned=!old?pstube_native::liveAllocationPool.ownedNew(n):nullptr;if(owned)return owned;
     void* p=__real_av_realloc(old,n);pstube_native::recordAllocation(2,n,!p,errno);
     if(p || !n)return p;
+    if(!old){p=pstube_native::liveAllocationPool.fallback(n);if(p)return p;}
     ++pstube_native::reallocInitialFailures;pstube_native::lastFailedReallocWasNull=old==nullptr;
     if(!old && n<=8u*1024*1024 && pstube_native::nullAllocationFallbackEnabled){
         ++pstube_native::nullFallbackAttempts;p=malloc(n);
@@ -109,10 +112,12 @@ void* __wrap_av_realloc(void* old,size_t n){
     ++pstube_native::reallocExhausted;return nullptr;
 }
 void* __wrap_av_realloc_f(void* old,size_t n,size_t width){bool overflow=width && n>SIZE_MAX/width;size_t bytes=overflow?SIZE_MAX:n*width;void* arena=nullptr;
-    if(overflow && pstube_native::packetArena.release(old)){pstube_native::recordAllocation(3,bytes,true,ENOMEM);return nullptr;}
+    if(overflow && (pstube_native::liveAllocationPool.release(old) || pstube_native::packetArena.release(old))){pstube_native::recordAllocation(3,bytes,true,ENOMEM);return nullptr;}
+    if(!overflow && pstube_native::liveAllocationPool.resize(old,bytes,arena)){if(!arena && bytes && old)pstube_native::liveAllocationPool.release(old);return arena;}
     if(!overflow && pstube_native::packetArena.reallocate(old,bytes,arena)){if(!arena && bytes && old)pstube_native::packetArena.release(old);pstube_native::recordAllocation(3,bytes,!arena,arena?0:ENOMEM);return arena;}
+    void* owned=!overflow && !old?pstube_native::liveAllocationPool.ownedNew(bytes):nullptr;if(owned)return owned;
     void* p=__real_av_realloc_f(old,n,width);pstube_native::recordAllocation(3,bytes,!p,errno);return p;}
-int __wrap_posix_memalign(void** out,size_t alignment,size_t n){int rc=__real_posix_memalign(out,alignment,n);pstube_native::recordAllocation(4,n,rc!=0,rc);return rc;}
-void* __wrap_realloc(void* old,size_t n){void* arena=nullptr;if(pstube_native::packetArena.reallocate(old,n,arena))return arena;void* p=__real_realloc(old,n);pstube_native::recordAllocation(5,n,!p,errno);return p;}
+int __wrap_posix_memalign(void** out,size_t alignment,size_t n){int rc=__real_posix_memalign(out,alignment,n);pstube_native::recordAllocation(4,n,rc!=0,rc);if(rc && out && alignment>=sizeof(void*) && !(alignment&(alignment-1))){void* recovered=pstube_native::liveAllocationPool.fallback(n,alignment);if(recovered){*out=recovered;return 0;}}return rc;}
+void* __wrap_realloc(void* old,size_t n){void* arena=nullptr;if(pstube_native::liveAllocationPool.resize(old,n,arena))return arena;if(pstube_native::packetArena.reallocate(old,n,arena))return arena;void* p=__real_realloc(old,n);pstube_native::recordAllocation(5,n,!p,errno);if(!p && !old)p=pstube_native::liveAllocationPool.fallback(n);return p;}
 }
 #endif

@@ -38,7 +38,7 @@ inline bool replayCapturedCase(DecoderApi& api,NativePresenter& presenter,Log lo
 #else
         const char* root="/data/";
 #endif
-        char samples[160];snprintf(samples,sizeof(samples),"%spstube-native-v163-replay-%03u-p%u-pictures.bin",root,capture,pipeline);bool saved=audit.saveSamples(samples);bool auditClosed=audit.close();ok=ok && released && streamClosed && auditClosed;
+        char samples[160];snprintf(samples,sizeof(samples),"%spstube-native-v171-replay-%03u-p%u-pictures.bin",root,capture,pipeline);bool saved=audit.saveSamples(samples);bool auditClosed=audit.close();ok=ok && released && streamClosed && auditClosed;
         presenter.report(w,h);log("captured_replay_result capture=%u pipeline=%u ok=%d cancelled=%d expected=%u displayed=%llu first_pts_us=%lld last_pts_us=%lld samples_saved=%d no_network=1 no_audio=1",capture,pipeline,ok,cancelled,visible,(unsigned long long)sink.displayed,(long long)sink.firstPts,(long long)sink.lastPts,saved);
     }
     av_packet_free(&packet);input.close(format);bool arenaClosed=arena.close();return ok && arenaClosed;

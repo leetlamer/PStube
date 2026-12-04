@@ -8,6 +8,7 @@
 #endif
 #ifndef PSTUBE_HTTP_HOST
 #include "../../src/console_curl.h"
+#include "native_tls.h"
 #endif
 namespace pstube_native {
 class HttpStream {
@@ -104,7 +105,12 @@ class HttpStream {
         curl_easy_setopt(curl,CURLOPT_WRITEFUNCTION,write);curl_easy_setopt(curl,CURLOPT_WRITEDATA,this);
         curl_easy_setopt(curl,CURLOPT_HEADERFUNCTION,header);curl_easy_setopt(curl,CURLOPT_HEADERDATA,this);
         curl_easy_setopt(curl,CURLOPT_NOPROGRESS,0L);curl_easy_setopt(curl,CURLOPT_XFERINFOFUNCTION,progress);curl_easy_setopt(curl,CURLOPT_XFERINFODATA,this);
-        result=curl_easy_perform(curl);curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);
+        #ifndef PSTUBE_HTTP_HOST
+        result=nativeNetwork(curl);if(result==CURLE_OK)result=curl_easy_perform(curl);
+#else
+        result=curl_easy_perform(curl);
+#endif
+        curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);
 #ifdef PSTUBE_NATIVE_HTTPS
         if(remote)curl_easy_getinfo(curl,CURLINFO_SSL_VERIFYRESULT,&tlsVerify);
 #endif

@@ -29,6 +29,6 @@ int main(){using namespace pstube_native;
  assert(actions.queue(8));wait([]{return NativeCaptionIndex==-1;});assert(NativeCaptions.empty());
  reject=true;assert(actions.queue(5));wait([]{return NativeFeatureStatus=="Action not confirmed. Please retry.";});assert(NativeFeatures.reaction==-1);reject=false;
  assert(actions.queue(5));NativeFeaturesVideoId="12345678901";usleep(30000);actions.poll();assert(NativeFeatures.reaction==-1);
- assert(actions.queue(10));uint64_t begin=timer();actions.finish();assert(timer()-begin<100000 && ticks>50 && maxPoll<20000);
+ uint64_t staleDeadline=timer()+2000000;while(!actions.queue(10)){assert(timer()<staleDeadline);usleep(1000);}assert(NativeFeatures.reaction==-1);uint64_t begin=timer();actions.finish();assert(timer()-begin<100000 && ticks>50 && maxPoll<20000);
  printf("PASS: nonblocking ratings/subscribe/CC (%u playback ticks), streamed captions, failed action rollback, stale result rejection and cancellation\n",ticks);
 }

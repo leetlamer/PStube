@@ -195,7 +195,7 @@ int main(int argc,char** argv) {
     // ShadowMount exposes /data in this isolated title. Keep diagnostics outside
     // download0's container so they survive sandbox teardown and FTP can read them.
     #ifdef PSTUBE_NATIVE_HTTPS
-    logFile=fopen("/data/pstube-native-title-v163.log","a");if(logFile){fprintf(logFile,"\n=== V163 launch: previous run retained ===\n");fflush(logFile);}
+    logFile=fopen("/data/pstube-native-title-v171.log","a");if(logFile){fprintf(logFile,"\n=== V171 launch: previous run retained ===\n");fflush(logFile);}
 #elif defined(PSTUBE_NATIVE_HTTP)
     logFile=fopen("/data/pstube-native-title-v028.log","w");
 #elif defined(PSTUBE_NATIVE_BUFFERED)

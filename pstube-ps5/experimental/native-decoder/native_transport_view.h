@@ -5,9 +5,9 @@
 namespace pstube_native {
 inline void drawNativeSponsorMarkers(smarttube::Canvas& canvas,int64_t duration,int y=900){if(duration<=0 || !NativeSponsorEnabled)return;const uint32_t colors[]={0xff00d400,0xffffff00,0xff00ffff,0xff0202ed,0xffcc00ff};for(auto range:NativeSponsorMarkers){int a=60+int(std::clamp(range.start*1000000/duration,0.0,1.0)*1800),b=60+int(std::clamp(range.end*1000000/duration,0.0,1.0)*1800);if(b>a)canvas.rect(a,y,b-a,8,colors[std::min(4u,range.category)]);}}
 inline void drawNativeTransport(smarttube::Canvas& canvas,bool paused,int focus=-1){
-    const char* icons[]={"lb_ic_skip_previous",paused?"lb_ic_play":"lb_ic_pause","lb_ic_skip_next","icon_settings","action_screen_off","lb_ic_thumb_up","lb_ic_thumb_down","action_channel","lb_ic_cc","action_playlist_add","action_subscribe"};
-    const std::string labels[]={"Seek back",paused?"Resume":"Pause","Seek forward","Quality","Close video",NativeFeatures.reaction==1?"Liked":"Like",NativeFeatures.reaction==-1?"Disliked":"Dislike","Channel",NativeCaptionIndex>=0?"CC On":"CC","Playlist",NativeFeatures.subscribed?"Subscribed":"Subscribe"};
-    for(int i=0;i<11;++i){bool secondary=i>=5;int x=60+(secondary?i-5:i)*(secondary?300:360),y=secondary?992:914,w=secondary?284:330;
+    const char* icons[]={"lb_ic_skip_previous",paused?"lb_ic_play":"lb_ic_pause","lb_ic_skip_next","icon_settings","action_screen_off","lb_ic_thumb_up","lb_ic_thumb_down","action_channel","lb_ic_cc","action_playlist_add","action_subscribe","action_info","action_video_stats","lb_ic_skip_next"};
+    const std::string labels[]={"Seek back",paused?"Resume":"Pause","Seek forward","Quality","Close video",NativeFeatures.reaction==1?"Liked":"Like",NativeFeatures.reaction==-1?"Disliked":"Dislike","Channel",NativeCaptionIndex>=0?"CC On":"CC","Playlist",NativeFeatures.subscribed?"Subscribed":"Subscribe","Information","Stats",NativeEndMode==1?"Loop":NativeEndMode==2?"Stop at end":"Play next"};
+    for(int i=0;i<14;++i){bool secondary=(i>=5 && i<=10) || i==13;int column=secondary?(i==13?6:i-5):i>=11?i-6:i;int x=60+column*257,y=secondary?992:914,w=241;
         canvas.roundedRect({x,y,w,60},13,i==focus?0xff216fb3:0xff162332);
         if(i==7 && NativeChannelImage)canvas.roundedImage(*NativeChannelImage,{x+12,y+10,40,40},20,i==focus?0xff216fb3:0xff162332);else canvas.icon(icons[i],{x+14,y+12,36,36});
         canvas.text(labels[i],x+64,y+14,24,0xffeef6ff,w-72);
@@ -16,7 +16,7 @@ inline void drawNativeTransport(smarttube::Canvas& canvas,bool paused,int focus=
 inline void drawNativeTimeline(smarttube::Canvas& canvas,int64_t position,int64_t duration,bool seeking=false){
     int marker=60+(duration>0?int(std::clamp<int64_t>(position,0,duration)*1800/duration):0);
     canvas.rect(60,788,650,40,0xff080f18);canvas.text(probe::playbackTime(double(std::max<int64_t>(0,position))/1000000)+" / "+probe::playbackTime(double(std::max<int64_t>(0,duration))/1000000),60,794,25,0xffeef6ff,650);
-    canvas.rect(50,856,1820,36,0xff080f18);canvas.roundedRect({60,870,1800,8},4,0xff33475d);canvas.roundedRect({60,870,std::max(0,marker-60),8},4,0xff329dff);drawNativeSponsorMarkers(canvas,duration,870);if(seeking)canvas.roundedRect({marker-7,860,14,28},7,0xffeef6ff);
+    canvas.rect(50,856,1820,36,0xff080f18);canvas.roundedRect({60,870,1800,8},4,0xff33475d);canvas.roundedRect({60,870,std::max(0,marker-60),8},4,0xff329dff);drawNativeSponsorMarkers(canvas,duration,870);if(duration>0)for(const auto& chapter:NativeFeatures.chapters){if(chapter.startUs<=0 || chapter.startUs>=duration)continue;int gap=60+int(chapter.startUs*1800/duration);canvas.rect(gap-2,869,4,10,0xff080f18);}auto chapterTitle=smarttube::videoChapterAt(NativeFeatures.chapters,position);if(!chapterTitle.empty())canvas.text(chapterTitle,60,888,18,0xff9db4cc,1760);if(seeking)canvas.roundedRect({marker-7,860,14,28},7,0xffeef6ff);
 }
 inline void drawNativeSeekView(smarttube::Canvas& canvas,const smarttube::Video&,int64_t position,int64_t duration,const smarttube::Image* preview,const std::string& status,unsigned previewSeconds){
     // The same timeline and transport remain visible; preview is a single overlay.

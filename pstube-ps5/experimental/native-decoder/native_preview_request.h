@@ -22,6 +22,7 @@ public:
         auto append=[&](const std::string& text){auto* next=curl_slist_append(headers,text.c_str());if(!next)configured=false;else headers=next;};
         append("Accept: "+request.accept);append("Content-Type: "+request.contentType);if(!request.authorization.empty())append("Authorization: "+request.authorization);if(!request.clientNumber.empty())append("X-YouTube-Client-Name: "+request.clientNumber);if(!request.clientVersion.empty())append("X-YouTube-Client-Version: "+request.clientVersion);option(CURLOPT_HTTPHEADER,headers);
         if(!request.httpGet){option(CURLOPT_POSTFIELDS,request.body.c_str());option(CURLOPT_POSTFIELDSIZE_LARGE,static_cast<curl_off_t>(request.body.size()));}
+        configured=configured && nativeNetwork(easy)==CURLE_OK;
         if(!configured || curl_multi_add_handle(multi,easy)!=CURLM_OK){release();return false;}log("native_seek_request begin=1 metadata=%d ui_thread=1",metadata);return true;}
     void pump(){if(!busy())return;int running=0;CURLMcode rc=curl_multi_perform(multi,&running);int remaining=0;CURLMsg* message=nullptr;CURLcode result=CURLE_FAILED_INIT;bool finished=rc!=CURLM_OK;
         while((message=curl_multi_info_read(multi,&remaining)))if(message->msg==CURLMSG_DONE){result=message->data.result;finished=true;}

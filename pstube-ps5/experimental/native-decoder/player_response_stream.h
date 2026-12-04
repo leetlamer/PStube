@@ -1,0 +1,41 @@
+#pragma once
+#include "../../src/shared/json.h"
+#include <algorithm>
+#include <cstring>
+namespace pstube_native {
+// Keep individual playable formats/metadata, never the entire player/ad document.
+class PlayerResponseStream {
+    bool quoted=false,escaped=false,capturing=false,discard=false,stringValue=false,sawRoot=false,bad=false;
+    unsigned depth=0,captureBase=0,formatsDepth=0,streamingDepth=0,expect=0,tokenLength=0;char token[64]{};
+    std::string pending,active,object;smarttube::Json data,formats;
+    static void set(smarttube::Json& node,const std::string& key,smarttube::Json value){for(size_t i=0;i<node.keys.size();++i)if(node.keys[i]==key){node.children[i]=std::move(value);return;}node.type=smarttube::Json::Object;node.keys.push_back(key);node.children.push_back(std::move(value));}
+    static const char* selected(const char* key){for(const char* item:{"responseContext","playabilityStatus","videoDetails","playerMicroformatRenderer","playerStoryboardSpecRenderer","playerCaptionsTracklistRenderer","hlsManifestUrl","streamingData","adaptiveFormats","formats"})if(!strcmp(key,item))return item;return "";}
+    void completed(){if(discard){++oversized;return;}smarttube::Json value;std::string error;if(!smarttube::parseJson(object,value,error)){bad=true;return;}
+        if(active=="format"){if(formats.children.size()>=96)return;auto mime=value.string("mimeType");if((mime.find("vp9")==std::string::npos && mime.find("vp09")==std::string::npos && mime.find("opus")==std::string::npos) || mime.find("webm")==std::string::npos)return;smarttube::Json clean;clean.type=smarttube::Json::Object;for(const char* key:{"itag","width","height","fps","bitrate","mimeType","url","contentLength","signatureCipher","cipher","audioTrack"})if(auto* field=value.get(key)){if(field->text.size()<=16384)set(clean,key,*field);}formats.children.push_back(std::move(clean));}
+        else if(active=="hlsManifestUrl")set(data,active,std::move(value));
+        else if(active=="responseContext"){smarttube::Json clean;clean.type=smarttube::Json::Object;if(auto* visitor=value.get("visitorData"))if(visitor->text.size()<=8192)set(clean,"visitorData",*visitor);set(root,active,std::move(clean));}
+        else if(active=="playerMicroformatRenderer" || active=="playerStoryboardSpecRenderer" || active=="playerCaptionsTracklistRenderer"){smarttube::Json wrapper;wrapper.type=smarttube::Json::Object;set(wrapper,active,std::move(value));set(root,active=="playerMicroformatRenderer"?"microformat":active=="playerStoryboardSpecRenderer"?"storyboards":"captions",std::move(wrapper));}
+        else set(root,active,std::move(value));
+    }
+public:
+    static constexpr size_t WireLimit=8u*1024*1024,ObjectLimit=65536;size_t received=0,maxRetained=0;unsigned oversized=0;smarttube::Json root;
+    PlayerResponseStream(){root.type=data.type=smarttube::Json::Object;formats.type=smarttube::Json::Array;}
+    size_t append(const char* bytes,size_t count){if(bad || count>WireLimit-received){bad=true;return 0;}received+=count;
+        for(size_t i=0;i<count;++i){char c=bytes[i];
+            if(capturing){if(!discard){if(object.size()>=ObjectLimit)discard=true;else{object+=c;maxRetained=std::max(maxRetained,object.size());}}if(quoted){if(escaped)escaped=false;else if(c=='\\')escaped=true;else if(c=='"'){quoted=false;if(stringValue){completed();capturing=stringValue=false;active.clear();object.clear();}}}else if(c=='"')quoted=true;else if(c=='{' || c=='['){if(++depth>64){bad=true;return 0;}}else if(c=='}' || c==']'){if(!depth){bad=true;return 0;}if(--depth==captureBase){completed();capturing=false;active.clear();object.clear();}}continue;}
+            if(quoted){if(escaped){escaped=false;tokenLength=sizeof(token);}else if(c=='\\'){escaped=true;}else if(c=='"'){quoted=false;pending.clear();if(tokenLength<sizeof(token)){token[tokenLength]=0;pending=selected(token);}expect=pending.empty()?0:1;}else if(tokenLength<sizeof(token))token[tokenLength++]=c;continue;}
+            if(c==' ' || c=='\n' || c=='\r' || c=='\t')continue;
+            if(expect==1 && c==':'){expect=2;continue;}
+            if(expect==2 && pending=="streamingData" && depth==1 && c=='{'){streamingDepth=++depth;expect=0;pending.clear();continue;}
+            if(expect==2 && depth==streamingDepth && (pending=="adaptiveFormats" || pending=="formats") && c=='['){formatsDepth=depth+1;++depth;expect=0;pending.clear();continue;}
+            bool format=c=='{' && formatsDepth && depth==formatsDepth;
+            bool metadata=expect==2 && c=='{' && ((depth==1 && (pending=="responseContext" || pending=="playabilityStatus" || pending=="videoDetails")) || (depth<=4 && (pending=="playerMicroformatRenderer" || pending=="playerStoryboardSpecRenderer" || pending=="playerCaptionsTracklistRenderer")));
+            bool hls=expect==2 && c=='"' && pending=="hlsManifestUrl" && depth==streamingDepth;
+            if(format || metadata || hls){active=format?"format":pending;captureBase=depth;capturing=true;discard=false;stringValue=hls;object.assign(1,c);quoted=hls;escaped=false;if(!hls)++depth;pending.clear();expect=0;continue;}
+            pending.clear();expect=0;if(c=='"'){quoted=true;escaped=false;tokenLength=0;}else if(c=='{' || c=='['){if(++depth>64){bad=true;return 0;}sawRoot=true;}else if(c=='}' || c==']'){if(!depth){bad=true;return 0;}if(depth==formatsDepth)formatsDepth=0;if(depth==streamingDepth)streamingDepth=0;--depth;}
+        }return bad?0:count;
+    }
+    bool finish(){if(bad || !sawRoot || depth || quoted || capturing)return false;set(data,"adaptiveFormats",std::move(formats));set(root,"streamingData",std::move(data));return true;}
+    static size_t write(char* bytes,size_t size,size_t n,void* context){if(size && n>SIZE_MAX/size)return 0;return static_cast<PlayerResponseStream*>(context)->append(bytes,size*n);}
+};
+}

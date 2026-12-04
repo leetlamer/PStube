@@ -5,6 +5,8 @@
 #include "../../src/seek_preview.h"
 #include "../../src/shared/app_ui.h"
 namespace pstube_native {
+inline unsigned NativeEndMode=0;
+inline unsigned NativeSidePanel=0,NativePanelScroll=0;inline std::string NativeVideoDescription;inline unsigned NativeAudioBufferedMs=0;inline uint64_t NativeAudioUnderruns=0;
 inline smarttube::PlayerFeatures NativeFeatures;inline std::string NativeFeaturesVideoId,NativeFeatureStatus,NativeOpenChannel;
 inline bool NativeCommunityMetrics=true,NativeFpsCorrection=true;inline bool NativeLiveMode=false;inline bool NativeNextFetched=false;inline unsigned NativeFeatureDestination=0;
 inline std::shared_ptr<smarttube::Image> NativeChannelImage;

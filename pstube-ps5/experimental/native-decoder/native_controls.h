@@ -1,5 +1,6 @@
 #pragma once
 #include "seek_cursor.h"
+#include "native_transport_layout.h"
 namespace pstube_native {
 class NativeControls {
     int handle=-1;Log log;uint64_t (*clockUs)();uint32_t previous=0;
@@ -41,24 +42,38 @@ public:
     ~NativeControls(){close();}
     bool close(){if(handle<0)return true;int rc=scePadClose(handle);handle=-1;log("controller_close rc=0x%08x",(unsigned)rc);return rc==0;}
     bool open(int user){int rc=scePadInit();handle=scePadGetHandle(user,0,0);if(handle<0)handle=scePadOpen(user,0,0,nullptr);log("controller_open init_rc=0x%08x handle=0x%08x user_present=%d",(unsigned)rc,(unsigned)handle,user>=0);return handle>=0;}
-    void begin(){log("controller_interactive_begin cross_pause_resume=1 circle_options_stop=1");paused=false;transportOpen=false;transportFocus=1;pauseBegin=0;sawAck=false;PS5_PadData state{};int rc=scePadReadState(handle,&state);previous=rc>=0?state.buttons:0;}
+    void begin(){log("controller_interactive_begin cross_pause_resume=1 circle_options_stop=1");paused=false;transportOpen=false;transportFocus=1;
+#ifdef PSTUBE_NATIVE_BETA_UI
+        NativeSidePanel=0;NativePanelScroll=0;
+#endif
+        pauseBegin=0;sawAck=false;PS5_PadData state{};int rc=scePadReadState(handle,&state);previous=rc>=0?state.buttons:0;}
     static int poll(void* context,MediaPcm& audio,Log,uint64_t pictures){auto& self=*static_cast<NativeControls*>(context);if(!pictures)self.begin();return self.update(audio,pictures);}
     int update(MediaPcm& audio,uint64_t pictures){for(;;){if(NativePollPlaybackActions)NativePollPlaybackActions(NativeAsyncContext);if(NativeFeatureUiDirty){NativeFeatureUiDirty=false;if((paused || transportOpen) && transportUi && !transportUi(dialogContext,transportOpen?int(transportFocus):-1)){failed=true;return -1;}}PS5_PadData state{};int rc=scePadReadState(handle,&state);
         if(rc<0 || !state.connected){log("controller_input_error rc=0x%08x connected=%u",(unsigned)rc,state.connected);failed=true;return -1;}
+        #ifdef PSTUBE_NATIVE_BETA_UI
+        audio.debugMetrics(NativeAudioBufferedMs,NativeAudioUnderruns);
+#endif
         uint32_t pressed=state.buttons&~previous;if(state.buttons!=previous)log("controller_buttons pictures=%llu buttons=0x%08x pressed=0x%08x",(unsigned long long)pictures,state.buttons,pressed);previous=state.buttons;
+#ifdef PSTUBE_NATIVE_BETA_UI
+        if(NativeSidePanel){if(pressed&(PS5_PAD_BUTTON_CIRCLE|PS5_PAD_BUTTON_LEFT)){NativeSidePanel=0;NativePanelScroll=0;if(transportUi && !transportUi(dialogContext,transportOpen?int(transportFocus):-1)){failed=true;return -1;}pressed&=~(PS5_PAD_BUTTON_CIRCLE|PS5_PAD_BUTTON_LEFT);}else{if(pressed&PS5_PAD_BUTTON_UP && NativePanelScroll)--NativePanelScroll;if(pressed&PS5_PAD_BUTTON_DOWN)NativePanelScroll=std::min(100u,NativePanelScroll+1);if(pressed && transportUi && !transportUi(dialogContext,transportOpen?int(transportFocus):-1)){failed=true;return -1;}pressed&=~(PS5_PAD_BUTTON_UP|PS5_PAD_BUTTON_DOWN|PS5_PAD_BUTTON_RIGHT|PS5_PAD_BUTTON_SQUARE|PS5_PAD_BUTTON_CROSS);}}
+#endif
         if(transportUi){
             bool changed=false,wasOpen=transportOpen;
             if(transportOpen && clockUs()>transportUntil){transportOpen=false;changed=true;}
             if(pressed&PS5_PAD_BUTTON_SQUARE || (!transportOpen && (pressed&PS5_PAD_BUTTON_DOWN))){transportOpen=true;transportUntil=clockUs()+5000000;changed=true;}
             if(transportOpen){
                 if(pressed)transportUntil=clockUs()+5000000;
-                if(pressed&PS5_PAD_BUTTON_UP){if(transportFocus>=5)transportFocus=std::min(transportFocus-5,4u);changed=true;pressed&=~PS5_PAD_BUTTON_UP;}
-                if(wasOpen && (pressed&PS5_PAD_BUTTON_DOWN)){if(transportFocus<5)transportFocus+=5;changed=true;pressed&=~PS5_PAD_BUTTON_DOWN;}
+                if(pressed&PS5_PAD_BUTTON_UP){transportFocus=nativeTransportMove(transportFocus,0,-1);changed=true;pressed&=~PS5_PAD_BUTTON_UP;}
+                if(wasOpen && (pressed&PS5_PAD_BUTTON_DOWN)){transportFocus=nativeTransportMove(transportFocus,0,1);changed=true;pressed&=~PS5_PAD_BUTTON_DOWN;}
                 if(pressed&PS5_PAD_BUTTON_CIRCLE){transportOpen=false;changed=true;pressed&=~PS5_PAD_BUTTON_CIRCLE;}
-                else if(pressed&(PS5_PAD_BUTTON_LEFT|PS5_PAD_BUTTON_RIGHT)){unsigned base=transportFocus>=5?5:0,count=base?6:5;transportFocus=base+(transportFocus-base+((pressed&PS5_PAD_BUTTON_RIGHT)?1:count-1))%count;changed=true;pressed&=~(PS5_PAD_BUTTON_LEFT|PS5_PAD_BUTTON_RIGHT);}
+                else if(pressed&(PS5_PAD_BUTTON_LEFT|PS5_PAD_BUTTON_RIGHT)){transportFocus=nativeTransportMove(transportFocus,(pressed&PS5_PAD_BUTTON_RIGHT)?1:-1,0);changed=true;pressed&=~(PS5_PAD_BUTTON_LEFT|PS5_PAD_BUTTON_RIGHT);}
                 else if(pressed&PS5_PAD_BUTTON_CROSS){
                     pressed&=~PS5_PAD_BUTTON_CROSS;log("controller_transport_selected focus=%u paused=%d",transportFocus,paused);
-                    if(transportFocus==1){if(!togglePause(audio,pictures)){failed=true;return -1;}changed=true;}
+                    #ifdef PSTUBE_NATIVE_BETA_UI
+                    if(transportFocus==11 || transportFocus==12){NativeSidePanel=transportFocus==11?1:2;NativePanelScroll=0;if(!transportUi(dialogContext,int(transportFocus))){failed=true;return -1;}if(paused)continue;return 0;}
+#endif
+                    if(transportFocus==13){NativeEndMode=(NativeEndMode+1)%3;log("native_end_mode selected=%u",NativeEndMode);changed=true;}
+                    else if(transportFocus==1){if(!togglePause(audio,pictures)){failed=true;return -1;}changed=true;}
                     else{if(transportFocus>=5 && NativeQueuePlaybackAction && (transportFocus==5 || transportFocus==6 || transportFocus==8 || transportFocus==10)){NativeQueuePlaybackAction(NativeAsyncContext,transportFocus);transportUntil=clockUs()+5000000;if(!transportUi(dialogContext,int(transportFocus))){failed=true;return -1;}if(paused)continue;return 0;}
                         transportOpen=false;if(!transportUi(dialogContext,-1)){failed=true;return -1;}
                         if(transportFocus>=5){NativeFeatureDestination=transportFocus;return 6;}
@@ -67,6 +82,7 @@ public:
                         int action=runDialog(audio,pictures,transportFocus!=3,transportFocus==2,false);if(action || failed)return action;if(paused)continue;return 0;}
                 }
             }
+            if(changed)log("controller_transport_focus focus=%u open=%d",transportFocus,transportOpen);
             if(changed && !transportUi(dialogContext,transportOpen?int(transportFocus):-1)){failed=true;return -1;}
             pressed&=~(PS5_PAD_BUTTON_SQUARE|PS5_PAD_BUTTON_DOWN);
         }
@@ -77,7 +93,7 @@ public:
             if(seekDialog){int action=runDialog(audio,pictures,true,forward,fast);if(action || failed)return action;if(paused)continue;return 0;}
             NativeFastSeek=fast;if(fast)++triggerSeeks;if(forward)++forwardSeeks;else ++backwardSeeks;if(paused)++pausedSeeks;log("controller_seek pictures=%llu direction=%s fast=%d paused=%d",(unsigned long long)pictures,forward?"forward":"backward",fast,paused);return forward?2:3;}
         if(seekingEnabled && (pressed&PS5_PAD_BUTTON_TRIANGLE)){++qualityChanges;return 4;}
-        if(pressed&PS5_PAD_BUTTON_CROSS){if(!togglePause(audio,pictures)){failed=true;return -1;}}
+        if(pressed&PS5_PAD_BUTTON_CROSS){if(!togglePause(audio,pictures)){failed=true;return -1;}if(transportUi){transportOpen=true;transportFocus=1;transportUntil=clockUs()+5000000;if(!transportUi(dialogContext,1)){failed=true;return -1;}}}
         if(!paused){if(automaticControl){int action=automaticControl(dialogContext);if(action){if(action!=2 || NativeSeekDestination<0){failed=true;return -1;}return action;}}return 0;}
         uint64_t accepted=0;bool ack=audio.pauseStatus(accepted);
         if(ack && !sawAck){heldFrames=accepted;sawAck=true;log("controller_pause_ack accepted_frames=%llu",(unsigned long long)accepted);}

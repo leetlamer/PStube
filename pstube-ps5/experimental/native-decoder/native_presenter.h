@@ -33,7 +33,7 @@ class NativePresenter {
     NativeAudio audio;
 #endif
 #ifdef PSTUBE_NATIVE_BETA_UI
-    smarttube::Canvas* betaCanvas=nullptr;smarttube::Video betaVideo;int64_t betaDuration=0;int betaTransportFocus=-1;uint64_t sponsorNoticeUntil=0;bool sponsorNoticePending=false;
+    smarttube::Canvas* betaCanvas=nullptr;smarttube::Video betaVideo;int64_t betaDuration=0;int betaTransportFocus=-1;uint64_t sponsorNoticeUntil=0;bool sponsorNoticePending=false;bool panelSaved=false;
 #endif
     PlayerOverlay overlay;unsigned sourceFps=60;uint64_t cadenceGaps=0;bool skipNextCadence=false;
     bool checked(const char* op,int rc) {log("present_%s rc=0x%08x",op,(unsigned)rc);return rc==0;}
@@ -60,14 +60,14 @@ class NativePresenter {
 public:
     void configurePlayerUi(bool enabled,int64_t start,unsigned height,unsigned fps,unsigned seconds){sourceFps=fps && fps<=60?fps:60;overlay.enabled=enabled;overlay.paused=false;overlay.visibleUntil=0;overlay.sourceUs=overlay.startUs=start;
 #ifdef PSTUBE_NATIVE_BETA_UI
-        betaTransportFocus=-1;pacing.configure(sourceFps,NativeFpsCorrection);
+        betaTransportFocus=-1;panelSaved=false;NativeSidePanel=0;pacing.configure(sourceFps,NativeFpsCorrection);
 #endif
         overlay.height=height;overlay.fps=fps;overlay.seconds=seconds;}
     void setPlayerTime(int64_t pts){overlay.sourceUs=pts;}
     static bool notifyPlayerUi(void* context,bool paused){return static_cast<NativePresenter*>(context)->showPlayerUi(paused);}
     bool showPlayerUi(bool paused){if(!overlay.enabled || !linear)return true;if(overlay.paused && !paused)skipNextCadence=true;overlay.show(clockUs(),paused);
 #ifdef PSTUBE_NATIVE_BETA_UI
-        if(betaCanvas)drawBetaPlayerUi();else overlay.draw(linear,Width,Height,clockUs());
+        if(betaCanvas){restorePanelBackground();drawBetaPlayerUi();drawBetaSidePanel();}else overlay.draw(linear,Width,Height,clockUs());
 #else
         overlay.draw(linear,Width,Height,clockUs());
 #endif
@@ -86,8 +86,16 @@ public:
             char text[128];snprintf(text,sizeof(text),"%uP  %u FPS    %s",overlay.height,overlay.fps,NativeLiveMode?"LIVE AVC":"VP9 NATIVE");c.text(text,720,794,25,0xffeef6ff,1140);drawNativeTimeline(c,overlay.sourceUs,betaDuration);
             c.icon("lb_ic_thumb_up",{810,834,24,24});c.text(NativeFeatures.likes.empty()?"Unavailable":NativeFeatures.likes,844,831,22,0xff9db4cc,230);c.icon("lb_ic_thumb_down",{1100,834,24,24});c.text(NativeFeatures.dislikes.empty()?"Unavailable":NativeFeatures.dislikes,1134,831,22,0xff9db4cc,230);c.text(NativeFeatures.subscribers,1410,831,22,0xff9db4cc,450);
             c.text(NativeFeatureStatus.empty()?"UP / DOWN Rows · CROSS Select":NativeFeatureStatus,60,831,22,0xff9db4cc,700);
-            drawNativeSponsorMarkers(c,betaDuration,870);drawNativeTransport(c,overlay.paused,focus);if(clockUs()<sponsorNoticeUntil)c.text("SponsorBlock skipped segment",900,831,23,0xff46dd82,900);
+            drawNativeTransport(c,overlay.paused,focus);if(clockUs()<sponsorNoticeUntil)c.text("SponsorBlock skipped segment",900,831,23,0xff46dd82,900);
             if(convert){nativeUiRows(linear,Width,0,118);nativeUiRows(linear,Width,780,Height);}
+    }
+    uint32_t* panelBackup(){constexpr size_t offset=16u*1024*1024;return mapped && tiledWords(Width,Height)*4<=offset && offset+size_t(Width)*Height*4<=Bytes/2?reinterpret_cast<uint32_t*>(static_cast<char*>(mapped)+offset):nullptr;}
+    void restorePanelBackground(){if(panelSaved){auto* backup=panelBackup();if(backup)memcpy(linear,backup,size_t(Width)*Height*4);panelSaved=false;}}
+    void drawBetaSidePanel(){if(!betaCanvas || !NativeSidePanel)return;auto* backup=panelBackup();if(!backup)return;if(!panelSaved){memcpy(backup,linear,size_t(Width)*Height*4);panelSaved=true;}auto& c=*betaCanvas;c.surface({linear,Width,Height,Width});c.rect(1240,0,680,1080,0xff080f18);c.text(NativeSidePanel==1?"Video information":"Technical stats",1275,40,35,0xffeef6ff,600);
+        std::vector<std::string> lines;auto add=[&](const std::string& label,const std::string& value){lines.push_back(label+(value.empty()?"Unavailable":value));};
+        if(NativeSidePanel==1){add("",betaVideo.title);add("Channel: ",betaVideo.channel);add("Views: ",betaVideo.views);add("Published: ",betaVideo.published);add("Likes: ",NativeFeatures.likes);add("Dislikes: ",NativeFeatures.dislikes);add("Subscribers: ",NativeFeatures.subscribers);lines.push_back("Description");std::string line;for(char ch:NativeVideoDescription){if(ch=='\n'){lines.push_back(line);line.clear();}else if(ch!='\r')line+=ch;if(line.size()>=62 && ch==' '){lines.push_back(line);line.clear();}if(lines.size()>=250)break;}if(!line.empty())lines.push_back(line);}
+        else{add("Source: ",std::to_string(overlay.height)+"p / "+std::to_string(overlay.fps)+" fps");add("Decoder: ",NativeLiveMode?"H.264 software (live)":"Native VP9 service");lines.push_back("Output: 1920 x 1080 SDR");lines.push_back("Frames presented: "+std::to_string(pictures));lines.push_back("Convert average: "+std::to_string(pictures?convertUs/pictures:0)+" us");lines.push_back("Tile average: "+std::to_string(pictures?tileUs/pictures:0)+" us");lines.push_back("Flip wait average: "+std::to_string(pictures?waitUs/pictures:0)+" us");lines.push_back("Cadence gaps: "+std::to_string(cadenceGaps));lines.push_back("Audio buffered: "+std::to_string(NativeAudioBufferedMs)+" ms");lines.push_back("Audio underruns: "+std::to_string(NativeAudioUnderruns));lines.push_back("FPS fallback correction: "+std::string(NativeFpsCorrection?"On":"Off"));}
+        unsigned top=std::min<unsigned>(NativePanelScroll,lines.size()>15?lines.size()-15:0);for(unsigned i=top;i<lines.size() && i<top+15;++i)c.text(lines[i],1275,120+int(i-top)*56,23,0xffc7d7e8,605,2);c.text("UP / DOWN Scroll · CIRCLE Close",1275,1015,23,0xff9db4cc,605);for(unsigned y=0;y<Height;++y)for(unsigned x=1240;x<Width;++x)linear[size_t(y)*Width+x]=nativeUiPixel(linear[size_t(y)*Width+x]);
     }
     void sponsorNotice(){sponsorNoticePending=true;}
     void markUiHold(){skipNextCadence=true;}
@@ -98,7 +106,7 @@ public:
     const std::string& playerVideoId()const{return betaVideo.id;}
     bool saveUiFrame(uint32_t* pixels,size_t words){if(!linear || !pixels || words<size_t(Width)*Height)return false;memcpy(pixels,linear,size_t(Width)*Height*4);return true;}
     bool restoreUiFrame(const uint32_t* pixels,size_t words){if(!linear || !pixels || words<size_t(Width)*Height)return false;memcpy(linear,pixels,size_t(Width)*Height*4);return true;}
-    bool showTransportMenu(int focus){if(!betaCanvas || !linear)return false;betaTransportFocus=focus;overlay.show(clockUs(),overlay.paused);drawBetaPlayerUi(focus);unsigned index=serial%2;if(parallelPresentation)tiler.frame(linear,static_cast<uint32_t*>(buffers[index].data),Width,Height);else tileFrameFast(linear,static_cast<uint32_t*>(buffers[index].data),Width,Height);return flip(index);}
+    bool showTransportMenu(int focus){if(!betaCanvas || !linear)return false;betaTransportFocus=focus;overlay.show(clockUs(),overlay.paused);restorePanelBackground();drawBetaPlayerUi(focus);drawBetaSidePanel();unsigned index=serial%2;if(parallelPresentation)tiler.frame(linear,static_cast<uint32_t*>(buffers[index].data),Width,Height);else tileFrameFast(linear,static_cast<uint32_t*>(buffers[index].data),Width,Height);return flip(index);}
     bool showSeekPreview(int64_t position,const smarttube::Image* image,const std::string& status,unsigned previewSeconds){if(!betaCanvas || !linear)return false;drawBetaPlayerUi(position>=overlay.sourceUs?2:0,false);drawNativeSeekView(*betaCanvas,betaVideo,position,betaDuration,image,status,previewSeconds);nativeUiRows(linear,Width,0,118);nativeUiRows(linear,Width,780,Height);for(unsigned y=568;y<776;++y)for(unsigned x=796;x<1124;++x)linear[size_t(y)*Width+x]=nativeUiPixel(linear[size_t(y)*Width+x]);unsigned index=serial%2;if(parallelPresentation)tiler.frame(linear,static_cast<uint32_t*>(buffers[index].data),Width,Height);else tileFrameFast(linear,static_cast<uint32_t*>(buffers[index].data),Width,Height);return flip(index);}
     bool showQualityMenu(unsigned selected){if(!betaCanvas || !linear)return false;betaCanvas->surface({linear,Width,Height,Width});drawNativeQualityView(*betaCanvas,selected);for(unsigned y=0;y<Height;++y)for(unsigned x=1260;x<Width;++x)linear[size_t(y)*Width+x]=nativeUiPixel(linear[size_t(y)*Width+x]);unsigned index=serial%2;if(parallelPresentation)tiler.frame(linear,static_cast<uint32_t*>(buffers[index].data),Width,Height);else tileFrameFast(linear,static_cast<uint32_t*>(buffers[index].data),Width,Height);return flip(index);}
     void bindBetaUi(smarttube::Canvas* canvas){betaCanvas=canvas;}
@@ -176,6 +184,7 @@ public:
         if(referenceOverlay && syncFlashFrame(pictures)) for(unsigned y=32;y<160;++y) for(unsigned x=32;x<160;++x) linear[size_t(y)*Width+x]=0xffffffff;
 #endif
 #ifdef PSTUBE_NATIVE_BETA_UI
+        panelSaved=false;
         if(sponsorNoticePending){sponsorNoticeUntil=clockUs()+3000000;overlay.show(clockUs(),overlay.paused);sponsorNoticePending=false;}
         if(betaCanvas && overlay.visible(clockUs())){
             drawBetaPlayerUi();
@@ -186,6 +195,9 @@ public:
 #endif
 #ifdef PSTUBE_NATIVE_BETA_UI
         if(betaCanvas && clockUs()<NativeToastUntil && !NativeFeatureStatus.empty() && !overlay.visible(clockUs())){betaCanvas->surface({linear,Width,Height,Width});betaCanvas->rect(450,840,1020,62,0xff080f18);betaCanvas->text(NativeFeatureStatus,475,852,26,0xffeef6ff,970);for(unsigned y=840;y<902;++y)for(unsigned x=450;x<1470;++x)linear[size_t(y)*Width+x]=nativeUiPixel(linear[size_t(y)*Width+x]);}
+#endif
+#ifdef PSTUBE_NATIVE_BETA_UI
+        if(betaCanvas)drawBetaSidePanel();
 #endif
         uint64_t converted=clockUs();unsigned index=serial%2;
         if(parallelPresentation)tiler.frame(linear,static_cast<uint32_t*>(buffers[index].data),Width,Height);else tileFrameFast(linear,static_cast<uint32_t*>(buffers[index].data),Width,Height);

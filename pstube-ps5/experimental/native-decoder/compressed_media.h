@@ -80,6 +80,8 @@ class MediaPcm {
         }
     }
 public:
+    void debugMetrics(unsigned& bufferedMs,uint64_t& underrunTotal){pthread_mutex_lock(&mutex);bufferedMs=unsigned(uint64_t(count)*1024*1000/48000);underrunTotal=underruns;pthread_mutex_unlock(&mutex);}
+
     MediaPcm(Log logger,uint64_t (*timer)()):log(logger),clockUs(timer){}
     ~MediaPcm(){finish(false);pthread_mutex_destroy(&mutex);}
     void configureSampleClock(bool enabled){sampleClock=enabled;log("media_sample_clock enabled=%d estimate=accepted_blocks_minus_one_plus_capped_elapsed",enabled);}
