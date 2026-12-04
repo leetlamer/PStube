@@ -2,6 +2,7 @@
 #include "shared/core.h"
 #include "catalog_shelves.h"
 #include <set>
+#include "video_chapters.h"
 namespace smarttube {
 inline const Json* jsonPath(const Json& root,std::initializer_list<const char*> keys) {const Json* p=&root;for(auto* key:keys) {p=p->get(key);if(!p) return nullptr;}return p;}
 inline std::string firstString(const Json& node,const char* key,unsigned depth=0) {if(depth>48) return {};auto s=node.string(key);if(!s.empty()) return s;for(const auto& child:node.children) {s=firstString(child,key,depth+1);if(!s.empty()) return s;}return {};}
@@ -17,6 +18,7 @@ inline std::string videoDescription(const Json& root,unsigned depth=0) {
 struct CaptionTrack {std::string label,language,url;};
 struct CaptionCue {unsigned start=0,end=0;std::string text;};
 struct PlayerFeatures {
+    std::vector<VideoChapter> chapters;
     std::string title,channelId,channelName,channelIcon,commentsToken,chatToken,views,published,likes,dislikes,subscribers,storyboard;int reaction=0;bool subscribed=false;std::vector<CaptionTrack> tracks;
     void player(const Json& root) {
         if(auto* details=root.get("videoDetails")) {title=details->string("title");channelId=details->string("channelId");channelName=details->string("author");auto count=details->string("viewCount");if(!count.empty()) views=count+" views";}
@@ -31,6 +33,7 @@ struct PlayerFeatures {
         if(!likes.empty()) item.likes=likes;if(!dislikes.empty()) item.dislikes=dislikes;if(!subscribers.empty()) item.subscribers=subscribers;
     }
     void next(const Json& root) {
+        parseVideoChapters(root,chapters);
         const auto visit=[&](const auto& self,const Json& node,unsigned depth)->void {
             if(depth>64) return;
             for(const char* key:{"videoPrimaryInfoRenderer","videoMetadataRenderer","slimVideoMetadataRenderer"}) if(auto* metadata=node.get(key)) {

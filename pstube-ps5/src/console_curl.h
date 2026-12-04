@@ -65,6 +65,7 @@ typedef struct console_network_settings {
     char doh_url[513],proxy_host[254],proxy_user[129],proxy_password[129];
 } console_network_settings;
 void console_curl_set_network(const console_network_settings* settings);
+void console_curl_set_network_ca(const char* path);
 unsigned console_curl_network_generation(void);
 CURLcode console_curl_apply_network(CURL* easy,const console_network_settings* override_settings);
 #ifdef __cplusplus

@@ -12,6 +12,7 @@
  */
 
 #include "console_curl.h"
+#include "dns_wire.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -135,11 +136,13 @@ static int console_curl_socket_flags(int socket, int command, int value)
 
 int __wrap_fcntl(int descriptor, int command, ...)
 {
-    va_list arguments;
-    va_start(arguments, command);
-    /* Every command curl and its libraries use takes an int or a pointer. */
-    const intptr_t argument = va_arg(arguments, intptr_t);
-    va_end(arguments);
+    intptr_t argument=0;
+    if(command!=F_GETFD && command!=F_GETFL){va_list arguments;va_start(arguments,command);argument=(command==F_SETFL || command==F_SETFD)?va_arg(arguments,int):va_arg(arguments,intptr_t);va_end(arguments);}
+    /* Internal DoH sockets do not inherit SOCKOPTFUNCTION. Check sockets first,
+       even if libc claims F_SETFL succeeded without setting SO_NBIO. */
+    int type=0;socklen_t type_length=sizeof(type);
+    if((command==F_GETFD || command==F_SETFD || command==F_GETFL || command==F_SETFL) && getsockopt(descriptor,SOL_SOCKET,SO_TYPE,&type,&type_length)==0)
+        return console_curl_socket_flags(descriptor,command,(int)argument);
     const int result = __real_fcntl(descriptor, command, argument);
     if (result >= 0 || errno != EINVAL)
         return result;
@@ -151,13 +154,14 @@ int __wrap_fcntl(int descriptor, int command, ...)
 /* ---- Name lookup --------------------------------------------------------------------------- */
 
 /* IPv4, one address per name, through sceNetResolver on the calling thread. */
+static pthread_mutex_t console_lookup_lock=PTHREAD_MUTEX_INITIALIZER;
 static int console_curl_lookup(const char *name, struct in_addr *address)
 {
     if (inet_pton(AF_INET, name, address) == 1)
         return 0;
+    pthread_mutex_lock(&console_lookup_lock);
     const int pool = sceNetPoolCreate("console_curl_dns", 16 * 1024, 0);
-    if (pool < 0)
-        return EAI_MEMORY;
+    if (pool < 0){pthread_mutex_unlock(&console_lookup_lock);return EAI_MEMORY;}
     int result = EAI_FAIL;
     const int resolver = sceNetResolverCreate("console_curl_dns", pool, 0);
     if (resolver >= 0)
@@ -168,8 +172,11 @@ static int console_curl_lookup(const char *name, struct in_addr *address)
         (void)sceNetResolverDestroy(resolver);
     }
     (void)sceNetPoolDestroy(pool);
+    pthread_mutex_unlock(&console_lookup_lock);
     return result;
 }
+
+static int console_network_lookup(const char*,struct in_addr*);
 
 int getaddrinfo(const char *node, const char *service, const struct addrinfo *hints,
                 struct addrinfo **result)
@@ -190,7 +197,7 @@ int getaddrinfo(const char *node, const char *service, const struct addrinfo *hi
         }
         else
         {
-            const int failed = console_curl_lookup(node, &address);
+            const int failed = console_network_lookup(node, &address);
             if (failed != 0)
                 return failed;
         }
@@ -462,11 +469,12 @@ static pthread_mutex_t console_network_lock = PTHREAD_MUTEX_INITIALIZER;
 static console_network_settings console_network_config;
 static unsigned console_network_epoch;
 static struct curl_slist* console_doh_bootstrap[2];
+static char console_network_ca[512];
+
 void console_curl_set_network(const console_network_settings* settings)
 {
     pthread_mutex_lock(&console_network_lock);
-    console_network_config=*settings;
-    ++console_network_epoch;
+    if(memcmp(&console_network_config,settings,sizeof(*settings))){console_network_config=*settings;++console_network_epoch;}
     pthread_mutex_unlock(&console_network_lock);
 }
 unsigned console_curl_network_generation(void)
@@ -477,9 +485,9 @@ CURLcode console_curl_apply_network(CURL* easy,const console_network_settings* o
 {
     console_network_settings settings;
     pthread_mutex_lock(&console_network_lock);settings=override_settings?*override_settings:console_network_config;
-    const char* bootstrap_names[]={"dns.google:443:8.8.8.8","cloudflare-dns.com:443:1.1.1.1"};
-    if(settings.dns_mode>=1 && settings.dns_mode<=2 && !console_doh_bootstrap[settings.dns_mode-1]) console_doh_bootstrap[settings.dns_mode-1]=curl_slist_append(NULL,bootstrap_names[settings.dns_mode-1]);
-    struct curl_slist* bootstrap=settings.dns_mode>=1 && settings.dns_mode<=2?console_doh_bootstrap[settings.dns_mode-1]:NULL;
+    int explicit_doh=console_network_ca[0] && !override_settings;
+    struct curl_slist* bootstrap=NULL;
+    if(!explicit_doh && settings.dns_mode>=1 && settings.dns_mode<=2){unsigned i=(unsigned)settings.dns_mode-1;if(!console_doh_bootstrap[i])console_doh_bootstrap[i]=curl_slist_append(NULL,i?"cloudflare-dns.com:443:1.1.1.1":"dns.google:443:8.8.8.8");bootstrap=console_doh_bootstrap[i];}
     pthread_mutex_unlock(&console_network_lock);
     if(settings.dns_mode<0 || settings.dns_mode>3 || settings.proxy_mode<0 || settings.proxy_mode>3) return CURLE_BAD_FUNCTION_ARGUMENT;
 #define NETWORK_OPT(option,value) do {CURLcode rc=curl_easy_setopt(easy,option,value);if(rc!=CURLE_OK) return rc;} while(0)
@@ -498,12 +506,15 @@ CURLcode console_curl_apply_network(CURL* easy,const console_network_settings* o
         if(settings.proxy_mode==2) {NETWORK_OPT(CURLOPT_PROXY_CAINFO,console_curl_ca_file());NETWORK_OPT(CURLOPT_PROXY_SSL_VERIFYPEER,1L);NETWORK_OPT(CURLOPT_PROXY_SSL_VERIFYHOST,2L);}
         /* CONNECT/SOCKS5h resolve destination names at the proxy. */
     } else if(settings.dns_mode) {
-        const char* urls[]={"","https://dns.google/dns-query","https://cloudflare-dns.com/dns-query"};
-        const char* url=settings.dns_mode==3?settings.doh_url:urls[settings.dns_mode];
-        if(strncmp(url,"https://",8)!=0) return CURLE_BAD_FUNCTION_ARGUMENT;
-        NETWORK_OPT(CURLOPT_DOH_URL,url);NETWORK_OPT(CURLOPT_DOH_SSL_VERIFYPEER,1L);NETWORK_OPT(CURLOPT_DOH_SSL_VERIFYHOST,2L);
-        if(bootstrap) NETWORK_OPT(CURLOPT_RESOLVE,bootstrap);
+        if(settings.dns_mode==3 && strncmp(settings.doh_url,"https://",8))return CURLE_BAD_FUNCTION_ARGUMENT;
+        if(!explicit_doh){const char* urls[]={"","https://dns.google/dns-query","https://cloudflare-dns.com/dns-query"};NETWORK_OPT(CURLOPT_DOH_URL,settings.dns_mode==3?settings.doh_url:urls[settings.dns_mode]);NETWORK_OPT(CURLOPT_DOH_SSL_VERIFYPEER,1L);NETWORK_OPT(CURLOPT_DOH_SSL_VERIFYHOST,2L);if(bootstrap)NETWORK_OPT(CURLOPT_RESOLVE,bootstrap);}
+        /* Explicit bounded DoH in our getaddrinfo bridge avoids nested libcurl
+           DoH handles that omit the native socket callback. */
+
     }
 #undef NETWORK_OPT
     return CURLE_OK;
 }
+
+
+#include "console_dns_resolver.h"

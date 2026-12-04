@@ -10,7 +10,7 @@
 namespace probe {
 struct NetworkPreferences {
     console_network_settings value{};
-    std::string message;
+    std::string message;unsigned revision=2;
     NetworkPreferences() {value.proxy_port=8080;}
     static const char* dnsLabel(int mode) {const char* names[]={"System IPv4 (PS5)","Google DNS over HTTPS","Cloudflare DNS over HTTPS","Custom DNS over HTTPS"};return mode>=0 && mode<=3?names[mode]:"Invalid DNS configuration";}
     static const char* proxyLabel(int mode) {const char* names[]={"Off","HTTP CONNECT","HTTPS CONNECT","SOCKS5 (proxy DNS)"};return mode>=0 && mode<=3?names[mode]:"Invalid proxy configuration";}
@@ -25,14 +25,14 @@ struct NetworkPreferences {
         FILE* file=fopen(path,"rb");if(!file) {if(errno==ENOENT) return true;value.proxy_mode=-1;message="Network settings unreadable; networking blocked until reset";return false;}char bytes[8193];size_t n=fread(bytes,1,sizeof(bytes),file);bool ok=!ferror(file) && n<sizeof(bytes);fclose(file);
         smarttube::Json json;std::string error;if(!ok || !smarttube::parseJson(std::string(bytes,n),json,error)) {value.proxy_mode=-1;message="Invalid network file; networking blocked until reset";return false;}
         for(const char* key:{"dns","proxy","port"}) if(!json.get(key) || json.get(key)->type!=smarttube::Json::Number) {value.proxy_mode=-1;message="Invalid network settings schema";return false;}
-        value.dns_mode=json.integer("dns",0);value.proxy_mode=json.integer("proxy",0);value.proxy_port=json.integer("port",8080);
+        revision=unsigned(json.integer("revision",0));value.dns_mode=json.integer("dns",0);value.proxy_mode=json.integer("proxy",0);value.proxy_port=json.integer("port",8080);
         auto copy=[&](char* target,size_t size,const char* key) {auto text=json.string(key);if(text.size()>=size) return false;memcpy(target,text.c_str(),text.size()+1);return true;};
         ok=copy(value.doh_url,sizeof(value.doh_url),"doh") && copy(value.proxy_host,sizeof(value.proxy_host),"host") && copy(value.proxy_user,sizeof(value.proxy_user),"username") && copy(value.proxy_password,sizeof(value.proxy_password),"password");
         if(!ok || !valid(error)) {value.proxy_mode=-1;message="Invalid network file; networking blocked until reset";return false;}return true;
     }
     bool save(const char* path) const {
         std::string error;if(!valid(error)) return false;
-        std::string bytes="{\"dns\":"+std::to_string(value.dns_mode)+",\"proxy\":"+std::to_string(value.proxy_mode)+",\"port\":"+std::to_string(value.proxy_port)+",\"doh\":"+smarttube::quoteJson(value.doh_url)+",\"host\":"+smarttube::quoteJson(value.proxy_host)+",\"username\":"+smarttube::quoteJson(value.proxy_user)+",\"password\":"+smarttube::quoteJson(value.proxy_password)+"}";
+        std::string bytes="{\"revision\":2,\"dns\":"+std::to_string(value.dns_mode)+",\"proxy\":"+std::to_string(value.proxy_mode)+",\"port\":"+std::to_string(value.proxy_port)+",\"doh\":"+smarttube::quoteJson(value.doh_url)+",\"host\":"+smarttube::quoteJson(value.proxy_host)+",\"username\":"+smarttube::quoteJson(value.proxy_user)+",\"password\":"+smarttube::quoteJson(value.proxy_password)+"}";
         std::string temporary=std::string(path)+".part";int fd=open(temporary.c_str(),O_WRONLY|O_CREAT|O_TRUNC,0600);if(fd<0) return false;bool ok=fchmod(fd,0600)==0;size_t at=0;
         while(ok && at<bytes.size()) {auto n=write(fd,bytes.data()+at,bytes.size()-at);if(n<=0) ok=false;else at+=n;}
         if(close(fd)) ok=false;if(!ok || rename(temporary.c_str(),path)) {remove(temporary.c_str());return false;}return true;
