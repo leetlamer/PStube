@@ -5,7 +5,7 @@
 #include <iterator>
 int main(int argc,char** argv){
     assert(argc==3);std::ifstream font(argv[1],std::ios::binary);std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(font)),{});
-    smarttube::Canvas c;assert(!c.loadFontMemory(nullptr,0) && c.loadFontMemory(bytes.data(),bytes.size()) && c.loadIcons()==26);
+    smarttube::Canvas c;assert(!c.loadFontMemory(nullptr,0) && c.loadFontMemory(bytes.data(),bytes.size()) && c.loadIcons()==27);
     std::vector<uint32_t> pixels(1920*1080);c.surface({pixels.data(),1920,1080,1920});smarttube::BrowseView view;
     view.guestOnly=true;view.buildLabel="Native UI prototype 149";view.menuItems={0,1,2,3,5,4,6,7,8,9,10,11,12,13,14};view.controlHint="CROSS Play · SQUARE Favorite · TRIANGLE Search";view.sidebar=true;view.heading="Gaming";view.menu=8;
     auto thumb=std::make_shared<smarttube::Image>();thumb->width=480;thumb->height=270;thumb->pixels.assign(480*270,0xff306090);
@@ -20,5 +20,6 @@ int main(int argc,char** argv){
     smarttube::Keyboard keyboard;keyboard.value="4K gaming";smarttube::drawKeyboard(c,keyboard);keyboard.row=4;keyboard.column=3;assert(keyboard.select());
     view.accountImage.reset();view.channelList=true;view.channelRail={smarttube::Video{"UCone","Creator One","Channel",""},smarttube::Video{"UCtwo","Creator Two","Channel",""}};view.channelCursor=0;view.channelFocus=true;view.sidebar=false;view.sidebarExpansion=0;view.verticalOffset=0;smarttube::drawBrowse(c,view);assert(pixels[280*1920+500]==0xff306090 && pixels[200*1920+80]!=0xff306090);
     view.channelRail.clear();view.channelList=false;view.shorts=true;thumb->width=270;thumb->height=480;view.verticalOffset=0;view.selected=0;smarttube::drawBrowse(c,view);assert(pixels[600*1920+200]==0xff306090 && pixels[730*1920+200]!=0xff306090);
+    view.shorts=false;view.contentHidden=false;view.shelves.clear();view.videos[0].badge="LIVE";view.selected=0;view.verticalOffset=0;view.sidebarExpansion=0;smarttube::drawBrowse(c,view);assert(pixels[410*1920+405]==0xffcc1624);view.videos[0].badge="10:00";view.videos[0].watchedPercent=25;smarttube::drawBrowse(c,view);assert(pixels[428*1920+100]==0xffff3030 && pixels[428*1920+250]==0xff5a5a5a);view.contentHidden=true;smarttube::drawBrowse(c,view);for(int y=170;y<1050;y+=17)for(int x=320;x<1900;x+=23)assert(pixels[y*1920+x]==0xff000000);
     puts("PASS: embedded font, native subset/guest sidebar, rounded thumbnail cards, expanded content grid and keyboard submit");
 }

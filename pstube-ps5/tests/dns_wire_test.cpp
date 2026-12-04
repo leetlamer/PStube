@@ -1,0 +1,10 @@
+#include "dns_wire.h"
+#include <vector>
+#include <string>
+#include <cassert>
+#include <cstdio>
+int main(){unsigned char query[272],address[4];uint32_t ttl=0;size_t n=pstube_dns_query("www.youtube.com",query,sizeof(query));assert(n>20 && n<sizeof(query));auto response=std::vector<unsigned char>(query,query+n);response[2]=0x81;response[3]=0x80;response[7]=1;const unsigned char answer[]={0xc0,0x0c,0,1,0,1,0,0,0,120,0,4,142,250,1,2};response.insert(response.end(),answer,answer+sizeof(answer));assert(pstube_dns_answer(response.data(),response.size(),query,n,address,&ttl) && address[0]==142 && address[3]==2 && ttl==120);
+ {auto chain=std::vector<unsigned char>(query,query+n);chain[2]=0x81;chain[3]=0x80;chain[7]=2;const unsigned char alias[]={0xc0,0x0c,0,5,0,1,0,0,0,10,0,2,0xc0,0x0c};chain.insert(chain.end(),alias,alias+sizeof(alias));chain.insert(chain.end(),answer,answer+sizeof(answer));assert(pstube_dns_answer(chain.data(),chain.size(),query,n,address,&ttl) && ttl==10);}
+ for(size_t length=0;length<response.size();++length)assert(!pstube_dns_answer(response.data(),length,query,n,address,&ttl));auto bad=response;bad[n+1]=(unsigned char)n;assert(!pstube_dns_answer(bad.data(),bad.size(),query,n,address,&ttl));bad=response;bad[3]=0x83;assert(!pstube_dns_answer(bad.data(),bad.size(),query,n,address,&ttl));bad=response;bad[2]|=2;assert(!pstube_dns_answer(bad.data(),bad.size(),query,n,address,&ttl));bad=response;bad[13]='x';assert(!pstube_dns_answer(bad.data(),bad.size(),query,n,address,&ttl));bad=response;bad[n+11]=255;assert(!pstube_dns_answer(bad.data(),bad.size(),query,n,address,&ttl));
+ assert(!pstube_dns_query("bad..example",query,sizeof(query)) && !pstube_dns_query("https://example",query,sizeof(query)));assert(!pstube_dns_query("example.com",query,16));std::string longLabel(64,'a');assert(!pstube_dns_query(longLabel.c_str(),query,sizeof(query)));puts("PASS: bounded DNS wire query/answer, TTL, question matching, truncation, compression pointers, negative/truncated responses and invalid hostnames");
+}
