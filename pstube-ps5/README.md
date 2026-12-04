@@ -1,4 +1,4 @@
-# PStube Native Beta 1.0
+# PStube Native 1.0.0
 
 The native implementation is the current development target.
 See the [project README](../README.md), [installation guide](../docs/NATIVE_INSTALL.md)
