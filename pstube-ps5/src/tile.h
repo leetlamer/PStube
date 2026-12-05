@@ -64,11 +64,12 @@ struct TileLookup {
     constexpr TileLookup() {for(unsigned i=0;i<128;++i) {x[i]=PS5_TileOffset(i*4,0);y[i]=PS5_TileOffset(0,i);}}
 };
 inline constexpr TileLookup TileOffsets{};
-inline void tileFrameRows(const uint32_t* source,uint32_t* destination,unsigned width,unsigned firstRow,unsigned lastRow) {
+inline void tileFrameRows(const uint32_t* source,uint32_t* destination,unsigned width,unsigned firstRow,unsigned lastRow,unsigned columns=0) {
+    if(!columns || columns>width)columns=width;
     for(unsigned y=firstRow;y<lastRow;++y) {
         size_t base=(size_t)(y/128)*(128*width);uint32_t offsetY=TileOffsets.y[y%128];
-        for(unsigned tileX=0;tileX<width;tileX+=512) {
-            unsigned count=width-tileX;if(count>512) count=512;
+        for(unsigned tileX=0;tileX<columns;tileX+=512) {
+            unsigned count=columns-tileX;if(count>512) count=512;
             size_t tile=base+(tileX/512)*65536;
             for(unsigned x=0;x<count;x+=4) {
                 size_t index=tile+(TileOffsets.x[x/4]^offsetY);
