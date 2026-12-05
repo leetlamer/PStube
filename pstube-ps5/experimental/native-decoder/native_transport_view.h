@@ -2,15 +2,16 @@
 #include "../../src/shared/app_ui.h"
 #include "../../src/seek_timeline.h"
 #include "native_service_state.h"
+#include "native_transport_layout.h"
 namespace pstube_native {
 inline void drawNativeSponsorMarkers(smarttube::Canvas& canvas,int64_t duration,int y=900){if(duration<=0 || !NativeSponsorEnabled)return;const uint32_t colors[]={0xff00d400,0xffffff00,0xff00ffff,0xff0202ed,0xffcc00ff};for(auto range:NativeSponsorMarkers){int a=60+int(std::clamp(range.start*1000000/duration,0.0,1.0)*1800),b=60+int(std::clamp(range.end*1000000/duration,0.0,1.0)*1800);if(b>a)canvas.rect(a,y,b-a,8,colors[std::min(4u,range.category)]);}}
 inline void drawNativeTransport(smarttube::Canvas& canvas,bool paused,int focus=-1){
-    const char* icons[]={"lb_ic_skip_previous",paused?"lb_ic_play":"lb_ic_pause","lb_ic_skip_next","icon_settings","action_screen_off","lb_ic_thumb_up","lb_ic_thumb_down","action_channel","lb_ic_cc","action_playlist_add","action_subscribe","action_info","action_video_stats","lb_ic_skip_next"};
-    const std::string labels[]={"Seek back",paused?"Resume":"Pause","Seek forward","Quality","Close video",NativeFeatures.reaction==1?"Liked":"Like",NativeFeatures.reaction==-1?"Disliked":"Dislike","Channel",NativeCaptionIndex>=0?"CC On":"CC","Playlist",NativeFeatures.subscribed?"Subscribed":"Subscribe","Information","Stats",NativeEndMode==1?"Loop":NativeEndMode==2?"Stop at end":"Play next"};
-    for(int i=0;i<14;++i){bool secondary=(i>=5 && i<=10) || i==13;int column=secondary?(i==13?6:i-5):i>=11?i-6:i;int x=60+column*257,y=secondary?992:914,w=241;
+    const char* icons[]={"lb_ic_skip_previous",paused?"lb_ic_play":"lb_ic_pause","lb_ic_skip_next","icon_settings","action_screen_off","lb_ic_thumb_up","lb_ic_thumb_down","action_channel","lb_ic_cc","action_playlist_add","action_subscribe","action_info","action_video_stats","lb_ic_skip_next","action_chat","icon_settings"};
+    const std::string labels[]={"Seek back",paused?"Resume":"Pause","Seek forward","Quality","Close video",NativeFeatures.reaction==1?"Liked":"Like",NativeFeatures.reaction==-1?"Disliked":"Dislike","Channel",NativeCaptionIndex>=0?"CC On":"CC","Playlist",NativeFeatures.subscribed?"Subscribed":"Subscribe","Information","Stats",NativeEndMode==1?"Loop":NativeEndMode==2?"Stop at end":"Play next","Comments",NativeHdrEnabled?"HDR On":"HDR Off"};
+    for(int i=0;i<16;++i){bool secondary=nativeTransportSecondary(i);int column=nativeTransportColumn(i);int x=60+column*225,y=secondary?992:914,w=209;
         canvas.roundedRect({x,y,w,60},13,i==focus?0xff216fb3:0xff162332);
         if(i==7 && NativeChannelImage)canvas.roundedImage(*NativeChannelImage,{x+12,y+10,40,40},20,i==focus?0xff216fb3:0xff162332);else canvas.icon(icons[i],{x+14,y+12,36,36});
-        canvas.text(labels[i],x+64,y+14,24,0xffeef6ff,w-72);
+        canvas.text(labels[i],x+64,y+16,22,0xffeef6ff,w-72);
     }
 }
 inline void drawNativeTimeline(smarttube::Canvas& canvas,int64_t position,int64_t duration,bool seeking=false){
@@ -28,7 +29,7 @@ inline void drawNativeQualityView(smarttube::Canvas& canvas,unsigned selected){
     canvas.rect(1260,0,660,1080,0xff080f18);canvas.text("Playback quality",1300,85,38,0xffeef6ff,580);canvas.text("Maximum source resolution",1300,150,23,0xff9db4cc,580);
     const char* labels[]={"1080p · Full HD","1440p · 2K","2160p · 4K"};
     for(unsigned i=0;i<3;++i){int y=240+int(i)*130;canvas.roundedRect({1300,y,580,104},16,selected==i?0xff216fb3:0xff162332);canvas.icon("icon_settings",{1325,y+33,36,36});canvas.text(labels[i],1380,y+35,29,0xffeef6ff,480);}
-    canvas.text("Output: 1080p SDR",1300,740,23,0xff9db4cc,580);canvas.text("UP / DOWN Select",1300,830,24,0xffeef6ff,580);canvas.text("CROSS Apply and play",1300,880,24,0xffeef6ff,580);canvas.text("CIRCLE Back",1300,930,24,0xff9db4cc,580);
+    canvas.text("See Stats for current output",1300,740,23,0xff9db4cc,580);canvas.text("UP / DOWN Select",1300,830,24,0xffeef6ff,580);canvas.text("CROSS Apply and play",1300,880,24,0xffeef6ff,580);canvas.text("CIRCLE Back",1300,930,24,0xff9db4cc,580);
 }
 
 }

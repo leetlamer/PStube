@@ -8,17 +8,29 @@
 #include "feature_stream.h"
 #include "player_response_stream.h"
 #include "native_service_state.h"
+#include "native_prepared_audio.h"
+#include "native_transport_retry.h"
+#include "native_hdr10.h"
+#include "live_adaptive.h"
 namespace pstube_native {
 inline bool NativePlaybackCompleted=false;
+inline std::string NativeHistoryPlaybackUrl,NativeHistoryWatchUrl;
+inline int64_t NativeHistoryPositionUs=0,NativeHistoryPlayedUs=0,NativeHistoryStartUs=0,NativeHistoryDurationUs=0;
 inline std::string NativeAccessToken,NativePlaybackError,NativeStoryboardSpec,NativeStoryboardVideoId;
 inline smarttube::Video NativeLastVideoInfo;
-struct YouTubeSelection {smarttube::Video metadata;std::string description,storyboard,liveUrl;std::string videoUrl,audioUrl,agent;uint64_t videoBytes=0,audioBytes=0;int width=0,height=0,fps=0,videoItag=0,audioItag=0;int64_t durationUs=0;};
-inline void updateNativeStoryboard(const YouTubeSelection& source){if(!source.storyboard.empty()){NativeStoryboardSpec=source.storyboard;NativeStoryboardVideoId=source.metadata.id;}else if(NativeStoryboardVideoId!=source.metadata.id){NativeStoryboardSpec.clear();NativeStoryboardVideoId=source.metadata.id;}}
+struct YouTubeSelection {LiveAdaptiveVideo adaptiveLive;bool hdr10=false;smarttube::Video metadata;std::string description,storyboard,liveUrl,historyPlaybackUrl,historyWatchUrl;std::string videoUrl,audioUrl,agent;uint64_t videoBytes=0,audioBytes=0;int width=0,height=0,fps=0,videoItag=0,audioItag=0;int64_t durationUs=0;};
+inline void updateNativeStoryboard(const YouTubeSelection& source){NativeHistoryDurationUs=source.durationUs;NativeHistoryPlaybackUrl=source.historyPlaybackUrl;NativeHistoryWatchUrl=source.historyWatchUrl;if(!source.storyboard.empty()){NativeStoryboardSpec=source.storyboard;NativeStoryboardVideoId=source.metadata.id;}else if(NativeStoryboardVideoId!=source.metadata.id){NativeStoryboardSpec.clear();NativeStoryboardVideoId=source.metadata.id;}}
 inline size_t ytDocument(char* bytes,size_t size,size_t n,void* opaque){auto& body=*static_cast<std::string*>(opaque);if(size && n>SIZE_MAX/size)return 0;size_t count=size*n;if(count>1024u*1024-body.size())return 0;body.append(bytes,count);return count;}
 struct YtDocumentBuffer {std::string& body;size_t limit;bool exceeded=false;Log trace=nullptr;size_t nextMilestone=1024u*1024;};
 inline size_t ytBoundedDocument(char* bytes,size_t size,size_t n,void* opaque){auto& buffer=*static_cast<YtDocumentBuffer*>(opaque);if(size && n>SIZE_MAX/size){buffer.exceeded=true;return 0;}size_t count=size*n;if(buffer.body.size()>buffer.limit || count>buffer.limit-buffer.body.size()){buffer.exceeded=true;return 0;}size_t needed=buffer.body.size()+count;bool growth=needed>buffer.body.capacity();if(buffer.trace && (growth || buffer.body.empty()))buffer.trace("catalog_fetch_append_begin bytes=%zu chunk=%zu capacity=%zu growth=%d",buffer.body.size(),count,buffer.body.capacity(),growth);
     buffer.body.append(bytes,count);if(buffer.trace && (growth || buffer.body.size()>=buffer.nextMilestone)){buffer.trace("catalog_fetch_append_end bytes=%zu capacity=%zu",buffer.body.size(),buffer.body.capacity());while(buffer.nextMilestone<=buffer.body.size())buffer.nextMilestone+=1024u*1024;}return count;}
-inline bool ytFetch(const smarttube::Request& request,std::string& body,Log log,std::atomic<bool>* cancel=nullptr,size_t responseLimit=1024u*1024,curl_write_callback streamedWrite=nullptr,void* streamedContext=nullptr,long timeoutSeconds=25){if(!responseLimit || responseLimit>16u*1024*1024 || body.size()>responseLimit)return false;YtDocumentBuffer response{body,responseLimit};bool diagnostic=responseLimit>1024u*1024;response.trace=diagnostic?log:nullptr;if(diagnostic)log("catalog_fetch_stage stage=curl_init_begin compression=0 limit=%zu",responseLimit);CURL* curl=curl_easy_init();if(diagnostic)log("catalog_fetch_stage stage=curl_init_end ok=%d",curl!=nullptr);if(!curl)return false;console_curl_setup(curl);if(diagnostic)log("catalog_fetch_stage stage=transport_setup_end");struct curl_slist* headers=nullptr;
+inline bool ytFetch(const smarttube::Request& request,std::string& body,Log log,std::atomic<bool>* cancel=nullptr,size_t responseLimit=1024u*1024,curl_write_callback streamedWrite=nullptr,void* streamedContext=nullptr,long timeoutSeconds=25,CURLSH* accountSession=nullptr){if(!responseLimit || responseLimit>16u*1024*1024 || body.size()>responseLimit)return false;NativeStreamWrite stream{streamedWrite,streamedContext};YtDocumentBuffer response{body,responseLimit};bool diagnostic=responseLimit>1024u*1024;response.trace=diagnostic?log:nullptr;if(diagnostic)log("catalog_fetch_stage stage=curl_init_begin compression=0 limit=%zu",responseLimit);CURL* curl=curl_easy_init();if(diagnostic)log("catalog_fetch_stage stage=curl_init_end ok=%d",curl!=nullptr);if(!curl)return false;console_curl_setup(curl);if(diagnostic)log("catalog_fetch_stage stage=transport_setup_end");struct curl_slist* headers=nullptr;
+    if(accountSession){
+        bool accountOrigin=request.url.rfind("https://www.youtube.com/",0)==0 || request.url.rfind("https://youtubei.googleapis.com/",0)==0;
+        if(!accountOrigin || request.authorization.empty() ||
+           curl_easy_setopt(curl,CURLOPT_SHARE,accountSession)!=CURLE_OK ||
+           curl_easy_setopt(curl,CURLOPT_COOKIEFILE,"")!=CURLE_OK){curl_easy_cleanup(curl);return false;}
+    }
     auto append=[&](const char* text){auto* next=curl_slist_append(headers,text);if(!next)return false;headers=next;return true;};
     bool headerOk=append(("Content-Type: "+request.contentType).c_str()) && append(("Accept: "+request.accept).c_str());
     if(!request.authorization.empty())headerOk=headerOk && append(("Authorization: "+request.authorization).c_str());
@@ -26,15 +38,20 @@ inline bool ytFetch(const smarttube::Request& request,std::string& body,Log log,
     if(!request.clientNumber.empty())headerOk=headerOk && append(number.c_str());headerOk=headerOk && append(version.c_str());
     if(!request.visitorData.empty()){std::string visitor="X-Goog-Visitor-Id: "+request.visitorData;headerOk=headerOk && append(visitor.c_str());}
     if(!headerOk){curl_slist_free_all(headers);curl_easy_cleanup(curl);return false;}
-    curl_easy_setopt(curl,CURLOPT_URL,request.url.c_str());curl_easy_setopt(curl,CURLOPT_USERAGENT,request.userAgent.c_str());curl_easy_setopt(curl,CURLOPT_HTTPHEADER,headers);
+    curl_easy_setopt(curl,CURLOPT_URL,request.url.c_str());if(request.httpGet && request.url.rfind("https://www.youtube.com/api/stats/",0)==0)curl_easy_setopt(curl,CURLOPT_REFERER,"https://www.youtube.com/tv");curl_easy_setopt(curl,CURLOPT_USERAGENT,request.userAgent.c_str());curl_easy_setopt(curl,CURLOPT_HTTPHEADER,headers);
+    if(request.httpGet && streamedWrite)curl_easy_setopt(curl,CURLOPT_FAILONERROR,1L);
     if(!request.httpGet){curl_easy_setopt(curl,CURLOPT_POSTFIELDS,request.body.c_str());curl_easy_setopt(curl,CURLOPT_POSTFIELDSIZE_LARGE,static_cast<curl_off_t>(request.body.size()));}
     curl_easy_setopt(curl,CURLOPT_CAINFO,"/app0/fixtures/pstube-ca.pem");if(nativeTrust(curl)!=CURLE_OK){curl_slist_free_all(headers);curl_easy_cleanup(curl);return false;}curl_easy_setopt(curl,CURLOPT_SSL_VERIFYPEER,1L);curl_easy_setopt(curl,CURLOPT_SSL_VERIFYHOST,2L);
     curl_easy_setopt(curl,CURLOPT_PROTOCOLS_STR,"https");curl_easy_setopt(curl,CURLOPT_FOLLOWLOCATION,request.httpGet && request.authorization.empty()?1L:0L);curl_easy_setopt(curl,CURLOPT_MAXREDIRS,3L);curl_easy_setopt(curl,CURLOPT_REDIR_PROTOCOLS_STR,"https");curl_easy_setopt(curl,CURLOPT_PROXY,"");curl_easy_setopt(curl,CURLOPT_NOSIGNAL,1L);
-    curl_easy_setopt(curl,CURLOPT_CONNECTTIMEOUT,std::min(10L,std::max(1L,timeoutSeconds)));curl_easy_setopt(curl,CURLOPT_TIMEOUT,std::max(1L,timeoutSeconds));curl_easy_setopt(curl,CURLOPT_WRITEFUNCTION,streamedWrite?streamedWrite:ytBoundedDocument);curl_easy_setopt(curl,CURLOPT_WRITEDATA,streamedWrite?streamedContext:static_cast<void*>(&response));
+    curl_easy_setopt(curl,CURLOPT_CONNECTTIMEOUT,std::min(10L,std::max(1L,timeoutSeconds)));curl_easy_setopt(curl,CURLOPT_TIMEOUT,std::max(1L,timeoutSeconds));curl_easy_setopt(curl,CURLOPT_WRITEFUNCTION,streamedWrite?NativeStreamWrite::write:ytBoundedDocument);curl_easy_setopt(curl,CURLOPT_WRITEDATA,streamedWrite?static_cast<void*>(&stream):static_cast<void*>(&response));
     if(cancel){curl_easy_setopt(curl,CURLOPT_NOPROGRESS,0L);curl_easy_setopt(curl,CURLOPT_XFERINFODATA,cancel);curl_easy_setopt(curl,CURLOPT_XFERINFOFUNCTION,+[](void* opaque,curl_off_t,curl_off_t,curl_off_t,curl_off_t)->int{return static_cast<std::atomic<bool>*>(opaque)->load()?1:0;});}
     if(diagnostic)log("catalog_fetch_stage stage=perform_begin compression=0");
-    CURLcode route=nativeNetwork(curl);CURLcode rc=route==CURLE_OK?curl_easy_perform(curl):route;if(diagnostic)log("catalog_fetch_stage stage=perform_end curl_rc=%d bytes=%zu",static_cast<int>(rc),body.size());long status=0,verify=-1;curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);curl_easy_getinfo(curl,CURLINFO_SSL_VERIFYRESULT,&verify);
-    curl_slist_free_all(headers);curl_easy_cleanup(curl);log("youtube_api curl_rc=%d http_status=%ld tls_verify=%ld bytes=%zu response_limit=%zu oversized=%d",static_cast<int>(rc),status,verify,body.size(),responseLimit,response.exceeded);return rc==CURLE_OK && status==200 && verify==0;
+    CURLcode route=nativeNetwork(curl);bool youtubeOrigin=request.url.compare(0,24,"https://www.youtube.com/")==0 || request.url.rfind("https://youtubei.googleapis.com/",0)==0 || request.url.rfind("https://s.youtube.com/",0)==0;
+    bool googleMedia=nativeGoogleMediaOrigin(request.url);if(route==CURLE_OK && (youtubeOrigin || googleMedia))route=nativeAccountTrust(curl);
+    CURLcode rc=route==CURLE_OK?curl_easy_perform(curl):route;
+    if(nativeRetryMediaGet(request.httpGet,googleMedia,stream.accepted,body.empty(),rc,cancel && cancel->load())){log("native_live_transport_retry rc=%d accepted_bytes=0 retry=1",int(rc));curl_easy_setopt(curl,CURLOPT_FRESH_CONNECT,1L);rc=curl_easy_perform(curl);}
+    if(rc==CURLE_PEER_FAILED_VERIFICATION && youtubeOrigin && body.empty() && !streamedWrite && !(cancel && cancel->load()) && nativeAccountFullTrust(curl)==CURLE_OK){log("youtube_api_trust_fallback verification_preserved=1");rc=curl_easy_perform(curl);}if(diagnostic)log("catalog_fetch_stage stage=perform_end curl_rc=%d bytes=%zu",static_cast<int>(rc),body.size());long status=0,verify=-1;curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);curl_easy_getinfo(curl,CURLINFO_SSL_VERIFYRESULT,&verify);
+    curl_slist_free_all(headers);curl_easy_cleanup(curl);log("youtube_api curl_rc=%d http_status=%ld tls_verify=%ld bytes=%zu response_limit=%zu oversized=%d",static_cast<int>(rc),status,verify,body.size(),responseLimit,response.exceeded);return rc==CURLE_OK && (status==200 || (status==204 && request.httpGet && (request.url.rfind("https://www.youtube.com/api/stats/",0)==0 || request.url.rfind("https://s.youtube.com/api/stats/",0)==0))) && verify==0;
 }
 struct NativeCommunityCounts{std::string likes,dislikes,views;};
 inline std::map<std::string,NativeCommunityCounts> NativeCommunityCache;inline uint64_t NativeCommunityLastRequest=0;
@@ -56,7 +73,7 @@ inline uint64_t ytLength(const smarttube::Json& json,int itag,const std::string&
 struct YouTubePictureObserver {
     NativePresenter& presenter;Log log;unsigned count=0;bool nonblack=false;
     static bool consume(void* context,const SceVideodec2OutputInfo& out){auto& self=*static_cast<YouTubePictureObserver*>(context);
-        if(out.frame_format!=0 || !out.buffer || out.pitch<out.width || !out.width || !out.height)return false;
+        if((out.frame_format!=0 && out.pitch_bytes!=2*out.pitch) || !out.buffer || out.pitch<out.width || !out.width || !out.height)return false;
         if(!self.count || (!self.nonblack && self.count%30==0)){unsigned low=255,high=0;uint64_t sum=0,samples=0;auto* luma=static_cast<const uint8_t*>(out.buffer);
             for(unsigned y=0;y<out.height;y+=16)for(unsigned x=0;x<out.width;x+=16){unsigned value=luma[static_cast<size_t>(y)*out.pitch+x];if(value<low)low=value;if(value>high)high=value;sum+=value;++samples;}
             self.nonblack=samples && high>24;self.log("youtube_luma samples=%llu min=%u max=%u mean=%llu nonblack=%d",(unsigned long long)samples,low,high,(unsigned long long)(samples?sum/samples:0),self.nonblack);}
@@ -82,23 +99,26 @@ inline bool NativeResolveTransient=false;inline std::string NativeTvVisitor;
 inline bool resolveYouTubeOnce(YouTubeSelection& selection,Log log,const char* videoId="aqz-KE-bpKQ",unsigned maxHeight=1440){std::string visitor=NativeTvVisitor,error;NativePlaybackError.clear();NativeResolveTransient=false;selection={};NativeLastVideoInfo={};NativeVideoDescription.clear();
     if(maxHeight!=1080 && maxHeight!=1440 && maxHeight!=2160)return false;unsigned maxWidth=maxHeight==2160?3840:maxHeight==1440?2560:1920;
     if(!validTestVideoId(videoId)){log("youtube_test_source invalid_id=1");return false;}
-    if(NativeFeaturesVideoId!=videoId){NativeFeaturesVideoId=videoId;NativeFeatures={};NativeNextFetched=false;NativeChannelImage.reset();NativeCaptions.clear();NativeCaptionIndex=-1;NativeFeatureStatus.clear();NativeOpenChannel.clear();}
+    if(NativeFeaturesVideoId!=videoId){NativeFeaturesVideoId=videoId;++NativeCommentRevision;NativeComments.clear();NativeCommentsVideoId.clear();NativeCommentsContinuation.clear();NativeCommentsStatus.clear();NativeCommentSelected=0;NativeFeatures={};NativeNextFetched=false;NativeChannelImage.reset();NativeCaptions.clear();NativeCaptionIndex=-1;NativeFeatureStatus.clear();NativeOpenChannel.clear();}
     log("youtube_cpp_runtime_probe begin=1");smarttube::Json sanity;if(!smarttube::parseJson("{\"ok\":true}",sanity,error))return false;log("youtube_cpp_runtime_probe ok=1");
     // Player responses carry server-issued visitor context; avoid allocating a whole search catalog in the native probe.
     for(unsigned attempt=0;attempt<smarttube::AnonymousProfiles+1;++attempt){unsigned profile=attempt?attempt-1:0;auto request=smarttube::anonymousPlayerRequest(videoId,profile,visitor);if(profile==0 && !NativeAccessToken.empty())request.authorization="Bearer "+NativeAccessToken;std::string body;PlayerResponseStream parser;log("youtube_profile_begin profile=%u streaming_response=1",profile);
         bool fetched=ytFetch(request,body,log,nullptr,PlayerResponseStream::WireLimit,PlayerResponseStream::write,&parser);bool parsed=fetched && parser.finish();log("youtube_player_document fetched=%d parsed=%d wire_bytes=%zu retained_max=%zu discarded_objects=%u",fetched,parsed,parser.received,parser.maxRetained,parser.oversized);smarttube::Json json=std::move(parser.root);
         if(!parsed){log("youtube_profile_parse profile=%u ok=0",profile);continue;}
         if(auto* context=json.get("responseContext")){std::string issued=context->string("visitorData");if(!issued.empty() && issued.size()<=8192){visitor=issued;if(profile==0)NativeTvVisitor=issued;}}
-        NativeFeatures.player(json);auto info=smarttube::playerInfo(json);log("youtube_profile profile=%s status=%.80s streams=%zu reason=%.180s",smarttube::anonymousProfileName(profile),info.status.c_str(),info.streams.size(),info.reason.c_str());if(info.status=="OK" && info.live && !info.hls.empty()){selection.liveUrl=info.hls;selection.agent=request.userAgent;selection.metadata.id=videoId;selection.metadata.title=info.title;NativeFeatures.apply(selection.metadata);NativeLastVideoInfo=selection.metadata;log("native_live_manifest_detected supported_playback=1 experimental_avc_aac=1");return true;}if(info.status!="OK"){if(info.reason.find("reload")!=std::string::npos){NativeResolveTransient=true;if(attempt==0)sceKernelUsleep(250000);}NativePlaybackError=info.reason.empty()?info.status:info.reason;continue;}int v=-1,a=-1,vs=-1,as=-1;unsigned signature=0;
+        NativeFeatures.player(json);auto info=smarttube::playerInfo(json);log("youtube_profile profile=%s status=%.80s streams=%zu reason=%.180s",smarttube::anonymousProfileName(profile),info.status.c_str(),info.streams.size(),info.reason.c_str());if(info.videoId==videoId)considerLiveAdaptive(selection.adaptiveLive,info,request.userAgent,maxHeight);if(info.status=="OK" && info.live && !info.hls.empty()){selection.liveUrl=info.hls;selection.height=int(maxHeight);selection.agent=request.userAgent;selection.metadata.id=videoId;selection.metadata.title=info.title;NativeFeatures.apply(selection.metadata);NativeLastVideoInfo=selection.metadata;log("native_live_manifest_detected supported_playback=1 experimental_avc_aac=1");return true;}if(info.status!="OK"){if(info.reason.find("reload")!=std::string::npos){NativeResolveTransient=true;if(attempt==0)sceKernelUsleep(250000);}NativePlaybackError=info.reason.empty()?info.status:info.reason;continue;}int v=-1,a=-1,vs=-1,as=-1,aac=-1,aacScore=-1;unsigned signature=0,hdrStreams=0,maxVp9Height=0;
         for(size_t i=0;i<info.streams.size();++i){const auto& s=info.streams[i];if(s.requiresSignature){++signature;continue;}if(!s.adaptive || s.url.compare(0,8,"https://"))continue;
-            bool vp9=s.mime.find("vp9")!=std::string::npos || s.mime.find("vp09")!=std::string::npos;bool hdr=s.mime.find("vp09.02")!=std::string::npos || s.mime.find("vp9.2")!=std::string::npos;
-            if(vp9 && !hdr && s.mime.find("video/webm")!=std::string::npos && s.height>=360 && s.height<=static_cast<int>(maxHeight) && s.width>0 && s.width<=static_cast<int>(maxWidth) && s.fps>0 && s.fps<=60 && ytLength(json,s.itag,s.url)){int score=s.height*100+s.fps;if(score>vs){vs=score;v=static_cast<int>(i);}}
+            bool vp9=s.mime.find("vp9")!=std::string::npos || s.mime.find("vp09")!=std::string::npos;bool hdr=s.mime.find("vp09.02")!=std::string::npos || s.mime.find("vp9.2")!=std::string::npos;if(vp9){maxVp9Height=std::max(maxVp9Height,unsigned(std::max(0,s.height)));if(hdr)++hdrStreams;}
+            if(vp9 && (!hdr || (NativeHdrEnabled && NativeHdrEligible && !NativeHdrFailedForVideo && s.bt2020Pq && s.height>=1440)) && (s.mime.find("video/webm")!=std::string::npos || s.mime.find("video/mp4")!=std::string::npos) && s.height>=360 && s.height<=static_cast<int>(maxHeight) && s.width>0 && s.width<=static_cast<int>(maxWidth) && s.fps>0 && s.fps<=60 && ytLength(json,s.itag,s.url)){int score=s.height*100+s.fps+(hdr?64:0);if(score>vs){vs=score;v=static_cast<int>(i);}}
+            if(s.mime.find("audio/mp4")!=std::string::npos && s.mime.find("mp4a")!=std::string::npos && !s.autoDubbed && ytLength(json,s.itag,s.url)){int score=s.bitrate+(s.audioDefault?1000000:0);if(score>aacScore){aacScore=score;aac=static_cast<int>(i);}}
             if(s.mime.find("audio/webm")!=std::string::npos && s.mime.find("opus")!=std::string::npos && !s.autoDubbed && ytLength(json,s.itag,s.url)){int score=s.bitrate+(s.audioDefault?1000000:0);if(score>as){as=score;a=static_cast<int>(i);}}
         }
-        log("youtube_candidates video=%d audio=%d signature_required=%u",v,a,signature);if(v<0 || a<0)continue;const auto& video=info.streams[v];const auto& audio=info.streams[a];
-        YouTubeSelection candidate;
+        if(aac>=0)a=aac;
+        log("youtube_candidates video=%d audio=%d signature_required=%u max_offered_vp9_height=%u hdr_streams=%u requested_height=%u hdr_path_available=1",v,a,signature,maxVp9Height,hdrStreams,maxHeight);if(v<0 || a<0)continue;const auto& video=info.streams[v];const auto& audio=info.streams[a];
+        YouTubeSelection candidate;candidate.hdr10=video.bt2020Pq && (video.mime.find("vp09.02")!=std::string::npos || video.mime.find("vp9.2")!=std::string::npos);
         if(auto* boards=json.get("storyboards"))if(auto* renderer=boards->get("playerStoryboardSpecRenderer"))candidate.storyboard=renderer->string("spec");
-        candidate.metadata.id=videoId;candidate.metadata.title=info.title;
+        if(!NativeAccessToken.empty())if(auto* tracking=json.get("playbackTracking")){if(auto* item=tracking->get("videostatsPlaybackUrl"))candidate.historyPlaybackUrl=item->string("baseUrl");if(auto* item=tracking->get("videostatsWatchtimeUrl"))candidate.historyWatchUrl=item->string("baseUrl");}
+        log("youtube_tracking_available playback=%d watchtime=%d profile=%u authenticated=%d",!candidate.historyPlaybackUrl.empty(),!candidate.historyWatchUrl.empty(),profile,!NativeAccessToken.empty());candidate.metadata.id=videoId;candidate.metadata.title=info.title;
         if(auto* details=json.get("videoDetails")){candidate.durationUs=std::min(43200u,probe::SeekStoryboard::number(details->string("lengthSeconds")))*1000000;candidate.description=details->string("shortDescription").substr(0,4096);candidate.metadata.channel=details->string("author");candidate.metadata.views=details->string("viewCount");}
         if(auto* micro=json.get("microformat"))if(auto* details=micro->get("playerMicroformatRenderer"))candidate.metadata.published=details->string("publishDate");
         NativeFeatures.apply(candidate.metadata);candidate.videoUrl=video.url;candidate.audioUrl=audio.url;candidate.agent=request.userAgent;candidate.videoBytes=ytLength(json,video.itag,video.url);candidate.audioBytes=ytLength(json,audio.itag,audio.url);candidate.width=video.width;candidate.height=video.height;candidate.fps=video.fps;candidate.videoItag=video.itag;candidate.audioItag=audio.itag;
@@ -124,12 +144,12 @@ inline bool probeYouTubeVideo(DecoderApi& api,NativePresenter& presenter,const Y
         for(unsigned i=0;ok && i<8;++i)ok=decoder.submit(units[0].bytes,units[0].size,i,got);if(ok)ok=decoder.drain(got);ok=ok && decoder.results().pictures>0 && observer.nonblack;bool closed=decoder.close();ok=ok && closed;presenter.report(source.width,source.height);if(ok)sceKernelUsleep(3000000);}
     av_packet_free(&packet);avformat_close_input(&format);if(io){av_freep(&io->buffer);avio_context_free(&io);}else av_free(bytes);reader.cancel();reader.report();log("youtube_first_picture_result ok=%d repeated_keyframe=1 audio_output=0",ok && reader.healthy());return ok && reader.healthy();
 }
-inline bool vp9Shown(const AccessUnit& unit,bool& shown){if(!unit.bytes || !unit.size || (unit.bytes[0]&0xf0)!=0x80)return false;shown=(unit.bytes[0]&8)||(unit.bytes[0]&2);return true;}
+inline bool vp9Shown(const AccessUnit& unit,bool& shown){if(!unit.bytes || !unit.size || ((unit.bytes[0]&0xf0)!=0x80 && (unit.bytes[0]&0xf0)!=0x90))return false;shown=(unit.bytes[0]&8)||(unit.bytes[0]&2);return true;}
 }
 #include "decode_ahead.h"
 #include "video_rebuffer.h"
 namespace pstube_native {
-struct YouTubePcmCapture {int16_t* samples=nullptr;uint64_t frames=0,startFrame=0;MediaPcm* sink=nullptr;std::atomic<bool> cancel{false};std::atomic<uint64_t> wireBytes{0};HttpRangeReader* preparedReader=nullptr;};
+struct YouTubePcmCapture {int16_t* samples=nullptr;uint64_t frames=0,startFrame=0;MediaPcm* sink=nullptr;std::atomic<bool> cancel{false};std::atomic<uint64_t> wireBytes{0};HttpRangeReader* preparedReader=nullptr;YouTubeAudioResources* preparedDecoder=nullptr;};
 inline bool probeYouTubeAudio(const YouTubeSelection&,Log,uint64_t (*)(),bool,YouTubePcmCapture*);
 struct YouTubeMotionSink {
     NativePresenter& presenter;Log log;uint64_t (*clockUs)();YouTubePictureObserver observer;
@@ -152,7 +172,7 @@ struct YouTubeMotionSink {
         self.presenter.setPlayerTime(self.pts);
 #endif
         self.presenter.setTarget(target);
-        if(!YouTubePictureObserver::consume(&self.observer,out))return false;self.pending=false;self.lastPts=self.pts;++self.displayed;return true;
+        if(!YouTubePictureObserver::consume(&self.observer,out))return false;self.pending=false;if(self.lastPts<0)NativeHistoryStartUs=self.pts;if(self.lastPts>=0 && self.pts>self.lastPts && self.pts-self.lastPts<250000)NativeHistoryPlayedUs+=self.pts-self.lastPts;NativeHistoryPositionUs=self.pts;self.lastPts=self.pts;++self.displayed;return true;
     }
 };
 // Outlives the HTTP reader and its worker; keeps large caches off the C heap.
@@ -179,7 +199,7 @@ inline bool probeMovingYouTubeVideo(DecoderApi& api,NativePresenter& presenter,c
     if(decodeAhead && (!streamVideo || !synchronizedAudio))return false;
     if(clipSeconds<5 || clipSeconds>600 || (clipSeconds>15 && !streamAudio))return false;
     DirectVideoRangeCache rangeCache(api,log);size_t rangeSize=source.height>1440?4u*1024*1024:source.height>1080?1024u*1024:512u*1024;bool rangeReady=rangeCache.open(rangeSize);
-    HttpRangeReader reader(log,source.videoBytes);if(rangeReady)rangeReady=reader.useExternalCache(static_cast<uint8_t*>(rangeCache.memory.address),rangeSize);reader.configureWindow(source.height>1440?4u*1024*1024:source.height>1080?1024u*1024:512u*1024);reader.setClock(clockUs);reader.setRecoveryRetries(2);reader.setByteBudget((source.height>1440?(clipSeconds>300?4096ull:clipSeconds>120?2048ull:clipSeconds>60?640ull:320ull):(clipSeconds>300?1024ull:clipSeconds>120?512ull:96ull))*1024*1024);bool ok=rangeReady && source.fps>0 && source.fps<=60 && reader.openHttps(source.videoUrl.c_str(),"/app0/fixtures/pstube-ca.pem",source.agent.c_str());
+    HttpRangeReader reader(log,source.videoBytes);if(rangeReady)rangeReady=reader.useExternalCache(static_cast<uint8_t*>(rangeCache.memory.address),rangeSize);reader.configureWindow(source.height>1080?1024u*1024:512u*1024);reader.setClock(clockUs);reader.setRecoveryRetries(2);reader.setByteBudget((source.height>1440?(clipSeconds>300?4096ull:clipSeconds>120?2048ull:clipSeconds>60?640ull:320ull):(clipSeconds>300?1024ull:clipSeconds>120?512ull:96ull))*1024*1024);bool ok=rangeReady && source.fps>0 && source.fps<=60 && reader.openHttps(source.videoUrl.c_str(),"/app0/fixtures/pstube-ca.pem",source.agent.c_str());
     auto* bytes=ok?static_cast<uint8_t*>(av_malloc(65536)):nullptr;auto* io=bytes?avio_alloc_context(bytes,65536,0,&reader,HttpRangeReader::avRead,nullptr,HttpRangeReader::avSeek):nullptr;AVFormatContext* format=io?avformat_alloc_context():nullptr;AVPacket* packet=av_packet_alloc();int track=-1;ok=ok && format && packet;
     if(ok){io->seekable=AVIO_SEEKABLE_NORMAL;format->pb=io;format->flags|=AVFMT_FLAG_CUSTOM_IO;int rc=avformat_open_input(&format,nullptr,nullptr,nullptr);log("youtube_motion_open rc=%d",rc);ok=rc>=0;}
     if(ok){track=av_find_best_stream(format,AVMEDIA_TYPE_VIDEO,-1,-1,nullptr,0);ok=track>=0 && format->streams[track]->codecpar->codec_id==AV_CODEC_ID_VP9 && format->streams[track]->codecpar->width==source.width && format->streams[track]->codecpar->height==source.height;}
@@ -223,35 +243,38 @@ inline bool probeMovingYouTubeVideo(DecoderApi& api,NativePresenter& presenter,c
     // Demux resources are no longer needed while the bounded compressed clip plays.
     if(!streamVideo){av_packet_free(&packet);avformat_close_input(&format);if(io){av_freep(&io->buffer);avio_context_free(&io);}else av_free(bytes);io=nullptr;bytes=nullptr;}
     struct AudioClip {
-        DecoderApi& api;Log log;MediaPcm pcm;DirectBlock memory;pthread_t writer{};bool running=false,writerOk=false,streaming=false;uint64_t startupWire=0;const YouTubeSelection* source=nullptr;uint64_t (*timer)();YouTubePcmCapture capture;std::unique_ptr<HttpRangeReader> prepared;DirectVideoRangeCache audioRange;
+        DecoderApi& api;Log log;MediaPcm pcm;DirectBlock memory;pthread_t writer{};bool running=false,writerOk=false,streaming=false;uint64_t startupWire=0;const YouTubeSelection* source=nullptr;uint64_t (*timer)();YouTubePcmCapture capture;std::unique_ptr<HttpRangeReader> prepared;std::unique_ptr<YouTubeAudioResources> preparedDecoder;DirectVideoRangeCache audioRange;
         AudioClip(DecoderApi& a,Log l,uint64_t (*clock)()):api(a),log(l),pcm(l,clock),timer(clock),audioRange(a,l){}
         bool allocate(){memory.size=3*1024*1024;int rc=api.allocateDirect(0,api.directLimit(),memory.size,0x4000,12,&memory.offset);log("youtube_pcm_allocate rc=0x%08x",static_cast<unsigned>(rc));if(rc){memory.offset=-1;return false;}
             rc=api.mapDirect(&memory.address,memory.size,0x33,0,memory.offset,0x4000);log("youtube_pcm_map rc=0x%08x",static_cast<unsigned>(rc));capture.samples=static_cast<int16_t*>(memory.address);return !rc && memory.address;}
         static void* feed(void* context){auto& self=*static_cast<AudioClip*>(context);self.writerOk=(self.streaming?probeYouTubeAudio(*self.source,self.log,self.timer,false,&self.capture):self.pcm.write(self.capture.samples+8192*2,static_cast<unsigned>(self.capture.frames-8192))) && self.pcm.endInput();if(!self.writerOk)self.pcm.cancel();return nullptr;}
-        bool prepareStream(const YouTubeSelection& selection){streaming=true;source=&selection;capture.sink=&pcm;
+        bool primeStream(const YouTubeSelection& selection){streaming=true;source=&selection;capture.sink=&pcm;
             if(!audioRange.open(524288))return false;prepared.reset(new HttpRangeReader(log,selection.audioBytes));if(!prepared->useExternalCache(static_cast<uint8_t*>(audioRange.memory.address),524288))return false;prepared->setClock(timer);prepared->setRecoveryRetries(2);prepared->setCancellationFlag(&capture.cancel);
             bool primed=prepared->openHttps(selection.audioUrl.c_str(),"/app0/fixtures/pstube-ca.pem",selection.agent.c_str());uint8_t first=0;primed=primed && prepared->read(&first,1)==1 && prepared->seek(0,SEEK_SET)==0;
             log("youtube_audio_transport_prime ok=%d wire_bytes=%llu owner=ui",primed,(unsigned long long)prepared->transferredBytes());if(!primed){NativePlaybackError="Audio connection could not start. Please retry the video.";reportAllocationAudit(log,"audio_prime_failed");return false;}capture.preparedReader=prepared.get();pcm.configureSampleClock(true);if(!pcm.configureCapacity(8) || !pcm.open())return false;
-            pthread_attr_t attr;int rc=pthread_attr_init(&attr);if(rc)return false;rc=pthread_attr_setstacksize(&attr,1024*1024);if(!rc)rc=pthread_create(&writer,&attr,feed,this);pthread_attr_destroy(&attr);running=!rc;log("youtube_audio_producer_start rc=%d bounded_pcm_blocks=8",rc);bool ready=running && pcm.prebuffer(8,30000000);if(!ready){NativePlaybackError="Audio initialization failed. Please retry the video.";reportAllocationAudit(log,"audio_prepare_failed");}startupWire=capture.wireBytes.load();return ready;}
+            preparedDecoder.reset(new YouTubeAudioResources);if(!preparedDecoder->open(*prepared,log)){NativePlaybackError="Audio preparation failed";reportAllocationAudit(log,"audio_demux_prepare_failed");return false;}capture.preparedDecoder=preparedDecoder.get();return true;}
+        bool prepareStream(const YouTubeSelection& selection){if(!preparedDecoder && !primeStream(selection))return false;
+            pthread_attr_t attr;int rc=pthread_attr_init(&attr);if(rc)return false;rc=pthread_attr_setstacksize(&attr,2*1024*1024);if(!rc)rc=pthread_create(&writer,&attr,feed,this);pthread_attr_destroy(&attr);running=!rc;log("youtube_audio_producer_start rc=%d bounded_pcm_blocks=8",rc);bool ready=running && pcm.prebuffer(8,30000000);if(!ready){NativePlaybackError="Audio initialization failed. Please retry the video.";reportAllocationAudit(log,"audio_prepare_failed");}startupWire=capture.wireBytes.load();return ready;}
         bool start(){if(streaming)return running && pcm.start();pcm.configureSampleClock(true);if(!pcm.configureCapacity(8) || !pcm.open() || !pcm.write(capture.samples,8192) || !pcm.start())return false;
             pthread_attr_t attr;int rc=pthread_attr_init(&attr);if(rc)return false;rc=pthread_attr_setstacksize(&attr,256*1024);if(!rc)rc=pthread_create(&writer,&attr,feed,this);pthread_attr_destroy(&attr);running=!rc;log("youtube_pcm_feeder_start rc=%d",rc);return running;}
         bool finish(bool drain){if(!drain){capture.cancel=true;pcm.cancel();}if(running){pthread_join(writer,nullptr);running=false;}bool ok=pcm.finish(drain && writerOk) && (!drain || writerOk);if(streaming)log("youtube_audio_stream_result ok=%d wire_bytes=%llu startup_wire_bytes=%llu wire_during_playback=%llu",ok,(unsigned long long)capture.wireBytes.load(),(unsigned long long)startupWire,(unsigned long long)(capture.wireBytes.load()-startupWire));return ok;}
         bool close(){bool ok=true;if(memory.address){int rc=api.unmap(memory.address,memory.size);log("youtube_pcm_unmap rc=0x%08x",static_cast<unsigned>(rc));ok=!rc;memory.address=nullptr;}if(memory.offset>=0){int rc=api.releaseDirect(memory.offset,memory.size);log("youtube_pcm_release rc=0x%08x",static_cast<unsigned>(rc));ok=ok && !rc;memory.offset=-1;}return ok;}
-        ~AudioClip(){finish(false);prepared.reset();close();}
+        ~AudioClip(){finish(false);preparedDecoder.reset();prepared.reset();close();}
     } audioClip(api,log,clockUs);
     auto prepareAudio=[&](int64_t startPts){if(!synchronizedAudio)return true;if(!streamAudio && !audioClip.allocate())return false;audioClip.capture.frames=uint64_t(target)*48000/source.fps;audioClip.capture.startFrame=static_cast<uint64_t>(startPts)*48000/1000000;
         bool ready=streamAudio?audioClip.prepareStream(source):probeYouTubeAudio(source,log,clockUs,false,&audioClip.capture);log("youtube_av_audio_prepared ok=%d start_frame=%llu frames=%llu",ready,(unsigned long long)audioClip.capture.startFrame,(unsigned long long)audioClip.capture.frames);return ready;};
     if(ok && synchronizedAudio && !interactive)ok=prepareAudio(clip.entries[0].pts);
+    if(ok && streamAudio && synchronizedAudio)ok=audioClip.primeStream(source);
     VideoPacketStream stream(api,log,reader,format,packet,track,clockUs);bool oldSerialize=MediaSerializeAudioParser,oldFair=MediaFairAudioParser,oldVideoGate=MediaSerializeVideoAudio;
-    if(streamVideo){MediaSerializeVideoAudio=false;MediaSerializeAudioParser=false;MediaFairAudioParser=false;log("video_stream_native_gate enabled=0 parser_audio_gate=0 packet_integrity_and_handoff_fix=1");if(ok && source.height>1440)ok=stream.configureBuffer(256,2u*1024*1024);if(ok)ok=stream.open();for(unsigned i=0;ok && i<clip.count;++i)ok=stream.push(static_cast<const uint8_t*>(clip.memory.address)+clip.entries[i].offset,clip.entries[i].size,clip.entries[i].pts);}
+    if(streamVideo){MediaSerializeVideoAudio=false;MediaSerializeAudioParser=false;MediaFairAudioParser=false;log("video_stream_native_gate enabled=0 parser_audio_gate=0 packet_integrity_and_handoff_fix=1");if(ok && source.height>1440)ok=stream.configureBuffer(96,2u*1024*1024,8u*1024*1024);if(ok)ok=stream.open();for(unsigned i=0;ok && i<clip.count;++i)ok=stream.push(static_cast<const uint8_t*>(clip.memory.address)+clip.entries[i].offset,clip.entries[i].size,clip.entries[i].pts);}
     YouTubeMotionSink sink(presenter,log,clockUs);sink.steadyClock=steadyClock;log("youtube_clock_mode steady=%d",steadyClock);unsigned coded=0,hidden=0,compound=0,packets=0;bool pauseDone=false;VideoRebufferStats rebufferStats;presenter.resetMetrics();
     if(ok && decodeAhead){PictureAudit audit(api,log);static unsigned diagnosticCount=0;unsigned diagnosticIndex=0;bool diagnosticReady=false;
         if(diagnosticTag && diagnosticCount<4){diagnosticIndex=++diagnosticCount;audit.setBestEffort();diagnosticReady=audit.open(source.width,source.height,std::min(target,static_cast<unsigned>(source.fps)*20),128);log("youtube_diagnostic_capture index=%u tag=%s opened=%d requested_us=%lld frames_cap=%u encoded_cap_mib=128",diagnosticIndex,diagnosticTag,diagnosticReady,(long long)minimumPts,std::min(target,static_cast<unsigned>(source.fps)*20));}
         if(captureAudit)ok=audit.open(source.width,source.height,target,source.height>1440?256:64);
-        DecodeAhead decoded(api,stream,log,clockUs,source.width,source.height,target);if(captureAudit || diagnosticReady)decoded.setAudit(&audit);ok=ok && decoded.setNativePipeline(nativePipelineForPlayback(source.height,interactive && minimumPts>0)) && decoded.setGuardedOutput(guardedOutput) && decoded.setCompletionWait(outputWaitUs) && decoded.setCacheTransfers(cacheTransfers);
+        DecodeAhead decoded(api,stream,log,clockUs,source.width,source.height,target);decoded.hdr10=source.hdr10;if(!source.hdr10 && (captureAudit || diagnosticReady))decoded.setAudit(&audit);ok=ok && decoded.setNativePipeline(nativePipelineForPlayback(source.height,interactive && minimumPts>0)) && decoded.setGuardedOutput(guardedOutput) && decoded.setCompletionWait(outputWaitUs) && decoded.setCacheTransfers(cacheTransfers);
         ok=ok && decoded.setProgressiveOptimization(!(interactive && minimumPts>0)) && (!interactive || decoded.setDiscardBefore(minimumPts));
         log("youtube_seek_decoder_mode progressive_optimization=%d requested_us=%lld native_pipeline=%u",!(interactive && minimumPts>0),(long long)minimumPts,nativePipelineForPlayback(source.height,interactive && minimumPts>0));
-        ok=ok && (source.height<=1440 || decoded.configureBuffer(8,6)) && decoded.open() && stream.start() && (source.height<=1440 || stream.prebuffer(std::min(192u,target))) && decoded.start() && decoded.prebuffer();if(ok && interactive){SceVideodec2OutputInfo first{};int64_t firstPts=-1;ok=decoded.front(first,firstPts) && prepareAudio(firstPts);log("youtube_seek_landing requested_us=%lld displayed_us=%lld preroll_keyframe_us=%lld ok=%d",(long long)minimumPts,(long long)firstPts,(long long)lastSearchPts,ok);}if(ok){sink.audio=&audioClip.pcm;ok=audioClip.start();}
+        ok=ok && (source.height<=1440 || decoded.configureBuffer(4,3)) && decoded.open() && decoded.start() && decoded.waitInitialized() && stream.start() && (source.height<=1440 || stream.prebuffer(std::min(48u,target))) && decoded.prebuffer();if(ok && interactive){SceVideodec2OutputInfo first{};int64_t firstPts=-1;ok=decoded.front(first,firstPts) && prepareAudio(firstPts);log("youtube_seek_landing requested_us=%lld displayed_us=%lld preroll_keyframe_us=%lld ok=%d",(long long)minimumPts,(long long)firstPts,(long long)lastSearchPts,ok);}if(ok){sink.audio=&audioClip.pcm;ok=audioClip.start();}
         bool naturalTail=false;
         while(ok && sink.displayed<target){
             if(decoded.atEnd()){naturalTail=true;break;}
@@ -261,7 +284,7 @@ inline bool probeMovingYouTubeVideo(DecoderApi& api,NativePresenter& presenter,c
                 log("youtube_av_pause_begin pictures=%llu pts_us=%lld decode_ahead=1",(unsigned long long)sink.displayed,(long long)sink.lastPts);
                 uint64_t pauseBegin=clockUs();ok=audioClip.pcm.pauseFor(2000000);pauseDone=true;log("youtube_av_pause_result ok=%d pictures=%llu decode_ahead=1 intentional=1 elapsed_us=%llu pts_us=%lld",ok,(unsigned long long)sink.displayed,(unsigned long long)(clockUs()-pauseBegin),(long long)sink.lastPts);if(!ok)break;
             }
-            if(interactive && !waitForVideoBuffer(decoded,audioClip.pcm,log,clockUs,decoded.refillTarget(),rebufferStats,source.height>1440?+[](void* context){return static_cast<VideoPacketStream*>(context)->refillReadiness(96);}:nullptr,&stream)){naturalTail=decoded.atEnd();ok=naturalTail;break;}
+            if(interactive && !waitForVideoBuffer(decoded,audioClip.pcm,log,clockUs,decoded.refillTarget(),rebufferStats,source.height>1440?+[](void* context){return static_cast<VideoPacketStream*>(context)->refillReadiness(32);}:nullptr,&stream)){naturalTail=decoded.atEnd();ok=naturalTail;break;}
             SceVideodec2OutputInfo picture{};int64_t timestamp=-1;if(!decoded.front(picture,timestamp)){naturalTail=decoded.atEnd();ok=naturalTail;break;}sink.shown=true;sink.pending=true;sink.pts=timestamp;ok=YouTubeMotionSink::consume(&sink,picture);decoded.pop();}
         uint64_t finishBegin=clockUs();bool audioOk=requestedStop?audioClip.finish(false):true;bool decodeOk=requestedStop?decoded.finishCancelled():decoded.finish(ok);bool streamOk=stream.finish();if(!requestedStop)audioOk=audioClip.finish(ok && decodeOk && streamOk);ok=ok && decodeOk && streamOk && audioOk && (sink.displayed==(requestedStop?stopAt:target) || (naturalTail && !requestedStop && mediaDuration>0 && sink.lastPts>=0 && mediaDuration-sink.lastPts<=250000)) && (sink.observer.nonblack || requestedStop);if(requestedStop)log("youtube_cancel_cleanup ok=%d elapsed_us=%llu",ok,(unsigned long long)(clockUs()-finishBegin));
         coded=decoded.coded;packets=decoded.packets;compound=decoded.superframes;hidden=decoded.hiddenInputs;sink.hiddenOutputs=decoded.hiddenOutputs;presenter.report(source.width,source.height);
@@ -270,9 +293,9 @@ inline bool probeMovingYouTubeVideo(DecoderApi& api,NativePresenter& presenter,c
         log("youtube_steady_clock_metrics enabled=%d max_drift_us=%llu",steadyClock,(unsigned long long)sink.maxClockDrift);
         if(captureAudit && ok){
 #ifdef PSTUBE_HTTP_HOST
-            ok=audit.save("/tmp/pstube-native-v171-source.ivf","/tmp/pstube-native-v171-pictures.bin");
+            ok=audit.save("/tmp/pstube-native-v196-source.ivf","/tmp/pstube-native-v196-pictures.bin");
 #else
-            ok=audit.save("/data/pstube-native-v171-source.ivf","/data/pstube-native-v171-pictures.bin");
+            ok=audit.save("/data/pstube-native-v196-source.ivf","/data/pstube-native-v196-pictures.bin");
 #endif
         }
         if(diagnosticReady){
@@ -281,7 +304,7 @@ inline bool probeMovingYouTubeVideo(DecoderApi& api,NativePresenter& presenter,c
 #else
             const char* captureRoot="/data/";
 #endif
-            char encodedPath[160],samplePath[160];snprintf(encodedPath,sizeof(encodedPath),"%spstube-native-v171-audit-%03u-%s-source.ivf",captureRoot,diagnosticIndex,diagnosticTag);snprintf(samplePath,sizeof(samplePath),"%spstube-native-v171-audit-%03u-%s-pictures.bin",captureRoot,diagnosticIndex,diagnosticTag);
+            char encodedPath[160],samplePath[160];snprintf(encodedPath,sizeof(encodedPath),"%spstube-native-v196-audit-%03u-%s-source.ivf",captureRoot,diagnosticIndex,diagnosticTag);snprintf(samplePath,sizeof(samplePath),"%spstube-native-v196-audit-%03u-%s-pictures.bin",captureRoot,diagnosticIndex,diagnosticTag);
             bool saved=audit.save(encodedPath,samplePath,true);log("youtube_diagnostic_saved index=%u ok=%d playback_ok=%d requested_us=%lld",diagnosticIndex,saved,ok,(long long)minimumPts);
         }
         bool auditClosed=audit.close();bool released=decoded.close();if(retryLowerResolution)*retryLowerResolution=released && auditClosed && audioOk && streamOk && decoded.canRetryLowerResolution();ok=ok && released && auditClosed;
@@ -317,20 +340,22 @@ inline bool probeYouTubeAudio(const YouTubeSelection& source,Log log,uint64_t (*
     if(outputAudio){MediaSerializeAudioParser=true;MediaFairAudioParser=true;pcm.configureSampleClock(true);}
     HttpRangeReader localReader(log,source.audioBytes);HttpRangeReader& reader=capture && capture->preparedReader?*capture->preparedReader:localReader;
     if(capture && !capture->preparedReader)reader.setCancellationFlag(&capture->cancel);bool ok=capture && capture->preparedReader?reader.healthy():reader.openHttps(source.audioUrl.c_str(),"/app0/fixtures/pstube-ca.pem",source.agent.c_str());log("youtube_media_source_open ok=%d",ok);
-    auto* bytes=ok?static_cast<uint8_t*>(av_malloc(65536)):nullptr;auto* io=bytes?avio_alloc_context(bytes,65536,0,&reader,HttpRangeReader::avRead,nullptr,HttpRangeReader::avSeek):nullptr;
-    AVFormatContext* format=io?avformat_alloc_context():nullptr;AVCodecContext* codec=nullptr;SwrContext* resampler=nullptr;AVPacket* packet=av_packet_alloc();AVFrame* frame=av_frame_alloc();int track=-1;
+    auto* prepared=capture?capture->preparedDecoder:nullptr;auto* bytes=ok && !prepared?static_cast<uint8_t*>(av_malloc(65536)):nullptr;
+    auto* io=prepared?prepared->io:bytes?avio_alloc_context(bytes,65536,0,&reader,HttpRangeReader::avRead,nullptr,HttpRangeReader::avSeek):nullptr;
+    AVFormatContext* format=prepared?prepared->format:io?avformat_alloc_context():nullptr;AVCodecContext* codec=prepared?prepared->codec:nullptr;SwrContext* resampler=prepared?prepared->resampler:nullptr;
+    AVPacket* packet=prepared?prepared->packet:av_packet_alloc();AVFrame* frame=prepared?prepared->frame:av_frame_alloc();int track=prepared?prepared->track:-1;
     uint64_t samples=0,decodedSamples=0,skipRemaining=capture?capture->startFrame:outputAudio?480000:0,target=capture?capture->frames:outputAudio?144000:19200,nonzero=0;unsigned peak=0;bool audioStarted=false;ok=ok && format && packet && frame;
-    if(ok){io->seekable=AVIO_SEEKABLE_NORMAL;format->pb=io;format->flags|=AVFMT_FLAG_CUSTOM_IO;int rc=avformat_open_input(&format,nullptr,nullptr,nullptr);log("youtube_audio_open rc=%d",rc);ok=rc>=0;}
-    if(ok){track=av_find_best_stream(format,AVMEDIA_TYPE_AUDIO,-1,-1,nullptr,0);ok=track>=0 && format->streams[track]->codecpar->codec_id==AV_CODEC_ID_OPUS;}
-    if(ok){codec=avcodec_alloc_context3(avcodec_find_decoder(AV_CODEC_ID_OPUS));int params=codec?avcodec_parameters_to_context(codec,format->streams[track]->codecpar):AVERROR(ENOMEM);int opened=params>=0?avcodec_open2(codec,avcodec_find_decoder(AV_CODEC_ID_OPUS),nullptr):params;log("youtube_audio_codec parameters_rc=%d open_rc=%d",params,opened);ok=codec && params>=0 && opened>=0;}
-    if(ok && convertAudio){AVChannelLayout stereo=AV_CHANNEL_LAYOUT_STEREO;int rc=swr_alloc_set_opts2(&resampler,&stereo,AV_SAMPLE_FMT_S16,48000,&codec->ch_layout,codec->sample_fmt,codec->sample_rate,0,nullptr);int init=rc>=0?swr_init(resampler):rc;log("youtube_audio_resampler allocate_rc=%d init_rc=%d",rc,init);ok=rc>=0 && init>=0 && (!outputAudio || (pcm.configureCapacity(8) && pcm.open()));}
+    if(ok && !prepared){io->seekable=AVIO_SEEKABLE_NORMAL;format->pb=io;format->flags|=AVFMT_FLAG_CUSTOM_IO;int rc=avformat_open_input(&format,nullptr,nullptr,nullptr);log("youtube_audio_open rc=%d",rc);ok=rc>=0;}
+    if(ok && !prepared){track=av_find_best_stream(format,AVMEDIA_TYPE_AUDIO,-1,-1,nullptr,0);ok=track>=0 && (format->streams[track]->codecpar->codec_id==AV_CODEC_ID_OPUS || format->streams[track]->codecpar->codec_id==AV_CODEC_ID_AAC);}
+    if(ok && !prepared){const AVCodec* implementation=avcodec_find_decoder(format->streams[track]->codecpar->codec_id);codec=avcodec_alloc_context3(implementation);int params=codec?avcodec_parameters_to_context(codec,format->streams[track]->codecpar):AVERROR(ENOMEM);int opened=params>=0?avcodec_open2(codec,implementation,nullptr):params;log("youtube_audio_codec parameters_rc=%d open_rc=%d",params,opened);ok=codec && params>=0 && opened>=0;}
+    if(ok && convertAudio && !prepared){AVChannelLayout stereo=AV_CHANNEL_LAYOUT_STEREO;int rc=swr_alloc_set_opts2(&resampler,&stereo,AV_SAMPLE_FMT_S16,48000,&codec->ch_layout,codec->sample_fmt,codec->sample_rate,0,nullptr);int init=rc>=0?swr_init(resampler):rc;log("youtube_audio_resampler allocate_rc=%d init_rc=%d",rc,init);ok=rc>=0 && init>=0 && (!outputAudio || (pcm.configureCapacity(8) && pcm.open()));}
     const unsigned packetBudget=capture && capture->sink?static_cast<unsigned>(std::min<uint64_t>(1048576,4096+capture->startFrame/120+capture->frames/120)):4096;
     log("youtube_audio_packet_budget packets=%u start_frame=%llu target_frames=%llu",packetBudget,(unsigned long long)(capture?capture->startFrame:0),(unsigned long long)target);
     for(unsigned i=0;ok && i<packetBudget && samples<target;++i){if(capture && capture->cancel){ok=false;break;}
         if(outputAudio){++MediaParserWaiters;pthread_mutex_lock(&MediaAudioParserMutex);--MediaParserWaiters;}
-        int readRc=av_read_frame(format,packet);if(capture)capture->wireBytes=reader.transferredBytes();if(outputAudio)pthread_mutex_unlock(&MediaAudioParserMutex);if(readRc<0){ok=false;break;}
-        if(packet->stream_index==track){ok=avcodec_send_packet(codec,packet)>=0;
-            while(ok && samples<target){int rc=avcodec_receive_frame(codec,frame);if(rc==AVERROR(EAGAIN)||rc==AVERROR_EOF)break;if(rc<0){ok=false;break;}decodedSamples+=frame->nb_samples;
+        int readRc=av_read_frame(format,packet);if(capture)capture->wireBytes=reader.transferredBytes();if(outputAudio)pthread_mutex_unlock(&MediaAudioParserMutex);if(readRc<0){log("youtube_audio_failure stage=read rc=%d retained=%llu decoded=%llu",readRc,(unsigned long long)samples,(unsigned long long)decodedSamples);ok=false;break;}
+        if(packet->stream_index==track){int sent=avcodec_send_packet(codec,packet);ok=sent>=0;if(!ok)log("youtube_audio_failure stage=send rc=%d",sent);
+            while(ok && samples<target){int rc=avcodec_receive_frame(codec,frame);if(rc==AVERROR(EAGAIN)||rc==AVERROR_EOF)break;if(rc<0){log("youtube_audio_failure stage=receive rc=%d",rc);ok=false;break;}decodedSamples+=frame->nb_samples;
                 if(convertAudio){alignas(16) int16_t converted[16384];uint8_t* output[]={reinterpret_cast<uint8_t*>(converted)};int n=swr_convert(resampler,output,8192,const_cast<const uint8_t**>(frame->extended_data),frame->nb_samples);av_frame_unref(frame);if(n<0){ok=false;break;}
                     unsigned drop=skipRemaining>static_cast<uint64_t>(n)?static_cast<unsigned>(n):static_cast<unsigned>(skipRemaining);skipRemaining-=drop;n-=drop;unsigned kept=static_cast<unsigned>(n);if(kept>target-samples)kept=static_cast<unsigned>(target-samples);auto* data=converted+drop*2;
                     for(unsigned k=0;k<kept*2;++k){int value=data[k];unsigned absolute=static_cast<unsigned>(value<0?-value:value);if(absolute>peak)peak=absolute;if(value)++nonzero;}
@@ -339,7 +364,7 @@ inline bool probeYouTubeAudio(const YouTubeSelection& source,Log log,uint64_t (*
             }}av_packet_unref(packet);
     }
     ok=ok && samples>=target && (!outputAudio || audioStarted);bool audioOk=pcm.finish(ok);ok=ok && audioOk;
-    swr_free(&resampler);av_frame_free(&frame);av_packet_free(&packet);avcodec_free_context(&codec);avformat_close_input(&format);if(io){av_freep(&io->buffer);avio_context_free(&io);}else av_free(bytes);reader.cancel();reader.report();
+    if(!prepared){swr_free(&resampler);av_frame_free(&frame);av_packet_free(&packet);avcodec_free_context(&codec);avformat_close_input(&format);if(io){av_freep(&io->buffer);avio_context_free(&io);}else av_free(bytes);}reader.cancel();reader.report();
     if(outputAudio){MediaSerializeAudioParser=previousSerialize;MediaFairAudioParser=previousFair;}
     log("youtube_audio_decode streaming_sink=%d retained_frames=%llu",capture && capture->sink,(unsigned long long)samples);
     log("youtube_audio_probe ok=%d decoded_samples=%llu retained_samples=%llu audio_output=%d start_seconds=%u peak=%u nonzero_samples=%llu",ok && reader.healthy(),(unsigned long long)decodedSamples,(unsigned long long)samples,outputAudio,outputAudio?10:0,peak,(unsigned long long)nonzero);return ok && reader.healthy();
@@ -358,10 +383,39 @@ struct PlaybackSourceCache {
 #include "native_jpeg.h"
 #include "native_service_prepare.h"
 #include "native_live_playback.h"
+namespace pstube_native {
+inline unsigned liveQuality(const YouTubeSelection& source,std::string& body,Log log){
+    smarttube::Request request;request.httpGet=true;request.url=source.liveUrl;request.userAgent=source.agent;
+    smarttube::LiveHlsVariant best;std::string error;body.clear();
+    if(!ytFetch(request,body,log,nullptr,smarttube::LiveHlsMediaLimit,nullptr,nullptr,4) ||
+       !smarttube::selectLiveHls(body,request.url,source.height,60,best,error,nullptr,"original",true))return 0;
+    return std::min(best.width,best.height);
+}
+inline bool improveLiveSource(YouTubeSelection& source,std::string& chosenMaster,Log log){
+    if(source.height<=1080)return false;
+    unsigned best=liveQuality(source,chosenMaster,log);if(!best)chosenMaster.clear();bool changed=false;
+    for(unsigned profile:{smarttube::IosLiveProfile,smarttube::WebSafariProfile}){
+        if(std::max(best,source.adaptiveLive.quality())>=unsigned(source.height))break;
+        auto request=smarttube::anonymousPlayerRequest(source.metadata.id,profile,{});
+        PlayerResponseStream parser;std::string ignored;
+        if(!ytFetch(request,ignored,log,nullptr,PlayerResponseStream::WireLimit,PlayerResponseStream::write,&parser,4) || !parser.finish())continue;
+        auto info=smarttube::playerInfo(parser.root);
+        if(info.videoId==source.metadata.id)considerLiveAdaptive(source.adaptiveLive,info,request.userAgent,source.height);
+        log("native_live_offer profile=%u status=%.32s streams=%zu adaptive_edge=%u manifest=%d",profile,info.status.c_str(),info.streams.size(),source.adaptiveLive.quality(),!info.hls.empty());
+        if(info.videoId!=source.metadata.id || !info.live || info.status!="OK" || info.hls.empty() || info.hls==source.liveUrl)continue;
+        auto candidate=source;candidate.liveUrl=info.hls;candidate.agent=request.userAgent;
+        std::string candidateMaster;unsigned height=liveQuality(candidate,candidateMaster,log);
+        log("native_live_profile_quality profile=%u best_short_edge=%u candidate_short_edge=%u",profile,best,height);
+        if(height>best){source=std::move(candidate);chosenMaster=std::move(candidateMaster);best=height;changed=true;}
+    }
+    return changed;
+}
+}
+
 #endif
 namespace pstube_native {
 inline bool probeRealYouTube(DecoderApi& api,NativePresenter& presenter,Log log,uint64_t (*clockUs)(),bool baseline=true,unsigned startHeight=2160,int64_t startPosition=130000000,int64_t* resumePosition=nullptr,const char* selectedVideoId=nullptr){
-    NativePlaybackCompleted=false;char videoId[12];if(selectedVideoId){if(!validTestVideoId(selectedVideoId))return false;memcpy(videoId,selectedVideoId,12);}else if(!loadTestVideoId(videoId,log))return false;
+    NativeHdrChanged=false;NativeHdrFailedForVideo=false;NativePlaybackCompleted=false;NativeHistoryPlaybackUrl.clear();NativeHistoryWatchUrl.clear();NativeHistoryPositionUs=0;NativeHistoryPlayedUs=0;char videoId[12];if(selectedVideoId){if(!validTestVideoId(selectedVideoId))return false;memcpy(videoId,selectedVideoId,12);}else if(!loadTestVideoId(videoId,log))return false;
     presenter.setParallelPresentation(true);presenter.setPrepareBeforeDeadline(true);presenter.setMotionReference(baseline,false);presenter.setFilteredScaling(false);
     bool ok=true;
     int64_t position=startPosition;unsigned interactiveHeight=startHeight;bool finished=false,recoveredDecode=false;PlaybackSourceCache sources;int previousSlot=-1;
@@ -377,9 +431,26 @@ inline bool probeRealYouTube(DecoderApi& api,NativePresenter& presenter,Log log,
         if(!baseline){updateNativeStoryboard(selection);prepareNativeServices(api,selection,log,requested);}
 #endif
 #ifndef PSTUBE_HTTP_HOST
-        if(!selection.liveUrl.empty()){int liveAction=0;ok=playNativeLive(api,presenter,selection,log,clockUs,liveAction);if(resumePosition)*resumePosition=0;
+        if(!selection.liveUrl.empty()){int liveAction=0;auto original=selection;std::string chosenMaster;bool alternate=improveLiveSource(selection,chosenMaster,log);
+            bool triedAdaptive=false;ok=playNativeLive(api,presenter,selection,log,clockUs,liveAction,&chosenMaster,&triedAdaptive);
+            if(!ok && liveAction==0 && triedAdaptive){
+                log("native_live_adaptive_retry playlist_video=1");
+                selection.adaptiveLive={};original.adaptiveLive={};
+                ok=playNativeLive(api,presenter,selection,log,clockUs,liveAction,&chosenMaster);
+            }
+            if(!ok && liveAction==0 && alternate){selection=std::move(original);ok=playNativeLive(api,presenter,selection,log,clockUs,liveAction);}
+            if(!ok && liveAction==0 && NativeSelectedLiveHeight>1080){
+                auto fallback=selection;fallback.height=1080;
+                log("native_live_reconnect ceiling=1080 after_high_quality_failure=1");
+                ok=playNativeLive(api,presenter,fallback,log,clockUs,liveAction);
+            }
+            if(NativeLiveWatchedUs>0){
+                NativeHistoryPositionUs=NativeLivePositionUs;NativeHistoryPlayedUs=NativeLiveWatchedUs;
+                NativeHistoryStartUs=std::max<int64_t>(0,NativeLivePositionUs-NativeLiveWatchedUs);
+            }
+            if(resumePosition)*resumePosition=0;
             if(ok && liveAction==6 && NativeFeatureHandler){int outcome=NativeFeatureHandler(NativeFeatureContext,NativeFeatureDestination);NativeFeatureDestination=0;if(outcome<0){ok=false;break;}if(outcome==1){finished=true;break;}continue;}
-            if(ok && liveAction==4){NativeQualityDestination=0;continue;}finished=ok;break;}
+            if(ok && liveAction==4){if(NativeQualityDestination)interactiveHeight=NativeQualityDestination;NativeQualityDestination=0;continue;}finished=ok;break;}
 #endif
         NativePacketArena arena(api,log);if(ok && pass)ok=arena.open();
 #ifndef PSTUBE_HTTP_HOST
@@ -392,6 +463,9 @@ inline bool probeRealYouTube(DecoderApi& api,NativePresenter& presenter,Log log,
 #ifndef PSTUBE_HTTP_HOST
         if(ok && mediaEnded)NativePlaybackCompleted=true;
 #endif
+        if(pass>=2 && !ok && selection.hdr10 && !NativeHdrFailedForVideo && NativeHdrEligible && arenaClosed){
+            NativeHdrFailedForVideo=true;for(auto& ready:sources.ready)ready=false;previousSlot=-1;position=lastPresented>=0?lastPresented:requested;ok=true;log("native_hdr_retry_sdr=1");continue;
+        }
         if(pass>=2 && !ok && retryLower && arenaClosed && selection.height>1440 && !recoveredDecode){recoveredDecode=true;position=lastPresented>=0?lastPresented:requested;interactiveHeight=1440;ok=true;log("youtube_decode_recovery requested_height=1440 resume_us=%lld failed_height=%d cleanup_complete=1 retry=1",(long long)position,selection.height);continue;}
         if(ok)previousSlot=static_cast<int>(slot);
         if(pass>=2){
@@ -402,7 +476,7 @@ inline bool probeRealYouTube(DecoderApi& api,NativePresenter& presenter,Log log,
             if(ok && action==6 && NativeFeatureHandler){int outcome=NativeFeatureHandler(NativeFeatureContext,NativeFeatureDestination);NativeFeatureDestination=0;if(outcome<0){ok=false;break;}if(outcome==1){finished=true;break;}}
 #endif
             ok=ok && action>=2 && action<=6 && action!=5 && restart>=0;
-            if(ok){position=restart;if(action==4){interactiveHeight=NativeQualityDestination?NativeQualityDestination:slot==2?1440:slot==1?2160:1440;NativeQualityDestination=0;}}
+            if(ok){position=restart;if(action==4 && NativeHdrChanged){NativeHdrChanged=false;NativeHdrFailedForVideo=false;for(auto& cached:sources.ready)cached=false;previousSlot=-1;}else if(action==4){interactiveHeight=NativeQualityDestination?NativeQualityDestination:slot==2?1440:slot==1?2160:1440;NativeQualityDestination=0;}}
             if(pass==25 && ok){log("youtube_interactive_session_limit reached=1 clean_exit=1");finished=true;}
         }
         if(ok && pass==1){
@@ -411,7 +485,7 @@ inline bool probeRealYouTube(DecoderApi& api,NativePresenter& presenter,Log log,
 #else
             const char* prefix="/data/";
 #endif
-            char from[128],to[128];for(const char* suffix:{"source.ivf","pictures.bin"}){snprintf(from,sizeof(from),"%spstube-native-v171-%s",prefix,suffix);snprintf(to,sizeof(to),"%spstube-native-v171-first-%s",prefix,suffix);int rc=rename(from,to);log("youtube_repeat_audit_preserved rc=%d file=%s",rc,suffix);if(rc)ok=false;}
+            char from[128],to[128];for(const char* suffix:{"source.ivf","pictures.bin"}){snprintf(from,sizeof(from),"%spstube-native-v196-%s",prefix,suffix);snprintf(to,sizeof(to),"%spstube-native-v196-first-%s",prefix,suffix);int rc=rename(from,to);log("youtube_repeat_audit_preserved rc=%d file=%s",rc,suffix);if(rc)ok=false;}
         }
         log("youtube_resolution_stage_result pass=%u height=%d fps=%d ok=%d",pass,selection.height,selection.fps,ok);
     }

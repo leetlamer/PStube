@@ -1,0 +1,5 @@
+#include "native_metadata_cache.h"
+#include <cassert>
+#include <unistd.h>
+#include <fstream>
+int main(){using namespace pstube_native;char dir[]="/tmp/pstube-metadata-XXXXXX";assert(mkdtemp(dir));smarttube::Video source;source.id="abcdefghijk";source.title="Test title";source.channel="Creator";source.likes="123";nativeWriteMetadata(source,dir);smarttube::Video result;assert(nativeReadMetadata(source.id,result,dir) && result.title==source.title && result.channel==source.channel && result.likes=="123");auto path=nativeMetadataPath(source.id,dir);{std::ofstream file(path);file<<"{\"id\":\"wrong-id---\",\"saved\":\""<<time(nullptr)<<"\"}";}assert(!nativeReadMetadata(source.id,result,dir));{std::ofstream file(path);file<<"{\"id\":\"abcdefghijk\",\"saved\":\"1\"}";}assert(!nativeReadMetadata(source.id,result,dir));{std::ofstream file(path);file<<std::string(17000,'x');}assert(!nativeReadMetadata(source.id,result,dir));assert(!nativeReadMetadata("bad",result,dir));remove(path.c_str());rmdir(dir);puts("PASS: metadata cache round trip, key guard, expiry, malformed/oversized data and identifier validation");}

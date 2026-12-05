@@ -8,17 +8,19 @@ namespace pstube_native {
 // Extract bounded renderer objects across arbitrary network chunk boundaries.
 // Never retain the entire search document or a DOM for the entire response.
 class FeatureStream {
+    void (*objectSink)(const char*,const smarttube::Json&,void*)=nullptr;void* sinkContext=nullptr;
     void (*log)(const char*,...);bool quoted=false,escaped=false,capturing=false,discard=false;
     unsigned depth=0,tokenLength=0,expect=0;char token[64]{};const char* pending=nullptr;const char* active=nullptr;
     std::string object;size_t milestone=1024u*1024;
-    static const char* renderer(const char* s){for(const char* key:{"macroMarkersListRenderer","chapterRenderer","macroMarkersListItemRenderer","videoDetails","playerMicroformatRenderer","playerCaptionsTracklistRenderer","videoPrimaryInfoRenderer","videoMetadataRenderer","slimVideoMetadataRenderer","videoOwnerRenderer","likeButtonRenderer","toggleButtonRenderer","subscribeButtonRenderer","segmentedLikeDislikeButtonViewModel","likeButtonViewModel","dislikeButtonViewModel"})if(!strcmp(key,s))return key;return nullptr;}
-    void completed(){++objects;if(discard){++oversizedObjects;return;}smarttube::Json json;std::string error;if(!smarttube::parseJson(object,json,error)){++parseFailures;return;}smarttube::Json root;root.type=smarttube::Json::Object;root.keys.push_back(active);root.children.push_back(std::move(json));features.next(root);if(!strcmp(active,"playerCaptionsTracklistRenderer")){smarttube::Json wrapper;wrapper.type=smarttube::Json::Object;wrapper.keys.push_back("captions");wrapper.children.push_back(std::move(root));features.player(wrapper);}else features.player(root);}
+    static const char* renderer(const char* s){for(const char* key:{"commentsEntryPointHeaderRenderer","engagementPanelSectionListRenderer","commentSectionRenderer","commentRenderer","commentEntityPayload","continuationItemRenderer","macroMarkersListRenderer","chapterRenderer","macroMarkersListItemRenderer","videoDetails","playerMicroformatRenderer","playerCaptionsTracklistRenderer","videoPrimaryInfoRenderer","videoMetadataRenderer","slimVideoMetadataRenderer","videoOwnerRenderer","likeButtonRenderer","toggleButtonRenderer","subscribeButtonRenderer","segmentedLikeDislikeButtonViewModel","likeButtonViewModel","dislikeButtonViewModel"})if(!strcmp(key,s))return key;return nullptr;}
+    void completed(){++objects;if(discard){++oversizedObjects;return;}smarttube::Json json;std::string error;if(!smarttube::parseJson(object,json,error)){++parseFailures;return;}if(objectSink)objectSink(active,json,sinkContext);smarttube::Json root;root.type=smarttube::Json::Object;root.keys.push_back(active);root.children.push_back(std::move(json));features.next(root);if(!strcmp(active,"playerCaptionsTracklistRenderer")){smarttube::Json wrapper;wrapper.type=smarttube::Json::Object;wrapper.keys.push_back("captions");wrapper.children.push_back(std::move(root));features.player(wrapper);}else features.player(root);}
 
 public:
     static constexpr size_t ObjectLimit=64u*1024,WireLimit=8u*1024*1024;
     size_t received=0,maxRetained=0;unsigned objects=0,oversizedObjects=0,parseFailures=0;bool exceeded=false;
     smarttube::PlayerFeatures features;
     explicit FeatureStream(void (*logger)(const char*,...)=nullptr):log(logger){}
+    void setObjectSink(void (*sink)(const char*,const smarttube::Json&,void*),void* context){objectSink=sink;sinkContext=context;}
 
     bool finish()const{return !exceeded && !capturing && !quoted;}
     size_t append(const char* bytes,size_t count){if(count>WireLimit-received){exceeded=true;return 0;}received+=count;

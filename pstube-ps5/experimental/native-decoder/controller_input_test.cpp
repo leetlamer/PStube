@@ -38,7 +38,7 @@ int main(int argc,char** argv){assert(argc==2);{
  controls.setDialogs(+[](void*,bool,bool)->int{return 0;},nullptr,nullptr);forcedButtons=0;controls.begin();forcedButtons=PS5_PAD_BUTTON_R2;assert(controls.update(live,10)==0 && !controls.failed);
  controls.setDialogs(+[](void*,bool,bool)->int{NativeSeekDestination=123400000;return 2;},nullptr,nullptr);forcedButtons=0;controls.update(live,10);forcedButtons=PS5_PAD_BUTTON_RIGHT;assert(controls.update(live,10)==2 && NativeSeekDestination==123400000);assert(live.requestPause(false));
  controls.setDialogs(+[](void*,bool,bool)->int{return 0;},+[](void*,bool)->int{return 0;},&controls);
- controls.setTransport(+[](void*,int focus)->bool{assert(focus>=-1 && focus<14);return true;});
+ controls.setTransport(+[](void*,int focus)->bool{assert(focus>=-1 && focus<16);return true;});
  auto press=[&](uint32_t key){forcedButtons=0;assert(controls.update(live,10)==0);forcedButtons=key;assert(controls.update(live,10)==0);};
  uint64_t accepted=0;assert(!live.pauseStatus(accepted));unsigned pausesBefore=controls.pauses;
  press(PS5_PAD_BUTTON_DOWN);assert(!live.pauseStatus(accepted) && controls.pauses==pausesBefore);
@@ -51,7 +51,7 @@ int main(int argc,char** argv){assert(argc==2);{
  press(PS5_PAD_BUTTON_CIRCLE);
  press(PS5_PAD_BUTTON_DOWN);press(PS5_PAD_BUTTON_DOWN);press(PS5_PAD_BUTTON_LEFT);forcedButtons=0;assert(controls.update(live,10)==0);forcedButtons=PS5_PAD_BUTTON_CROSS;assert(controls.update(live,10)==6 && NativeFeatureDestination==5 && !live.pauseStatus(accepted));
  static unsigned queued=0;NativeQueuePlaybackAction=+[](void*,unsigned action){assert(action==5);++queued;return true;};forcedButtons=0;controls.begin();press(PS5_PAD_BUTTON_DOWN);press(PS5_PAD_BUTTON_DOWN);press(PS5_PAD_BUTTON_LEFT);forcedButtons=0;assert(controls.update(live,10)==0);forcedButtons=PS5_PAD_BUTTON_CROSS;assert(controls.update(live,10)==0 && queued==1 && !live.pauseStatus(accepted));NativeQueuePlaybackAction=nullptr;press(PS5_PAD_BUTTON_CIRCLE);
- controls.begin();press(PS5_PAD_BUTTON_DOWN);press(PS5_PAD_BUTTON_DOWN);press(PS5_PAD_BUTTON_LEFT);press(PS5_PAD_BUTTON_LEFT);assert(!live.pauseStatus(accepted));NativeEndMode=0;press(PS5_PAD_BUTTON_CROSS);assert(NativeEndMode==1 && !live.pauseStatus(accepted));press(PS5_PAD_BUTTON_CROSS);assert(NativeEndMode==2);press(PS5_PAD_BUTTON_CROSS);assert(NativeEndMode==0);press(PS5_PAD_BUTTON_CIRCLE);
+ controls.begin();press(PS5_PAD_BUTTON_DOWN);press(PS5_PAD_BUTTON_DOWN);press(PS5_PAD_BUTTON_LEFT);press(PS5_PAD_BUTTON_LEFT);assert(!live.pauseStatus(accepted));NativeHdrEnabled=true;forcedButtons=0;assert(controls.update(live,10)==0);forcedButtons=PS5_PAD_BUTTON_CROSS;assert(controls.update(live,10)==4 && !NativeHdrEnabled && NativeHdrChanged);press(PS5_PAD_BUTTON_LEFT);NativeEndMode=0;press(PS5_PAD_BUTTON_CROSS);assert(NativeEndMode==1 && !live.pauseStatus(accepted));press(PS5_PAD_BUTTON_CROSS);assert(NativeEndMode==2);press(PS5_PAD_BUTTON_CROSS);assert(NativeEndMode==0);press(PS5_PAD_BUTTON_CIRCLE);
  controls.setAutomatic(+[](void*)->int{NativeSeekDestination=21000000;return 2;});forcedButtons=0;assert(controls.update(live,10)==2 && NativeSeekDestination==21000000);controls.setAutomatic(nullptr);
  controls.setDialogs(nullptr,nullptr,nullptr);assert(live.finish(false));forceInput=false;
  controls.report();MediaControlPoll=nullptr;MediaControlContext=nullptr;

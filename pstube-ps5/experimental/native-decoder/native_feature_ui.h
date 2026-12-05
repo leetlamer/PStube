@@ -25,7 +25,7 @@ public:
     static int action(void* context,unsigned selected){return static_cast<NativeFeatureUi*>(context)->run(selected);}
     int run(unsigned selected){
         NativeFeatureStatus.clear();if(!paint("Video options",{},0,"Loading..."))return -1;const auto id=smarttube::quoteJson(presenter.playerVideoId());smarttube::Json reply;
-        if(selected==5 || selected==6){int target=selected==5?1:-1;bool remove=NativeFeatures.reaction==target;const char* endpoint=selected==5?(remove?"like/removelike":"like/like"):(remove?"like/removedislike":"like/dislike");
+        if(selected==5 || selected==6){int target=selected==5?1:-1;bool remove=NativeFeatures.reaction==target;const char* endpoint=selected==5?(remove?"like/removelike":"like/like"):(remove?"like/removelike":"like/dislike");
             if(request(endpoint,"\"target\":{\"videoId\":"+id+"}",reply)){NativeFeatures.reaction=remove?0:target;NativeFeatureStatus=remove?"Rating removed":target==1?"Liked":"Disliked";}}
         else if(selected==7){if(NativeFeatures.channelId.empty())NativeFeatureStatus="Channel details unavailable";else{NativeOpenChannel=NativeFeatures.channelId;return 1;}}
         else if(selected==8){

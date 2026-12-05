@@ -1,4 +1,5 @@
 #pragma once
+#include "native_worker_attributes.h"
 #include "picture_audit.h"
 #include "visible_timestamps.h"
 #include "nv12_layout.h"
@@ -8,12 +9,12 @@ inline unsigned nativePipelineForHeight(unsigned height){return height>1440?1u:4
 inline unsigned nativePipelineForPlayback(unsigned height,bool seekRestart){return seekRestart?1u:nativePipelineForHeight(height);}
 // Own copied NV12 pictures until presentation completes; never lend decoder slots.
 class DecodeAhead {
-    static constexpr unsigned Slots=8;static constexpr size_t SlotBytes=16u*1024*1024;
+    static constexpr unsigned Slots=8;size_t slotBytes() const{return (hdr10?32u:16u)*1024*1024;}
     DecoderApi& api;VideoPacketStream& input;Log log;uint64_t (*clockUs)();unsigned width,height,target;
     unsigned capacity=4,prebufferPictures=3;bool guardedOutput=false;VisibleTimestamps visibleTimestamps;unsigned existingInputs=0;unsigned visibleSubmitted=0,prerollSubmitted=0;int64_t discardBefore=-1;int64_t lastInputTimestamp=-1;
     unsigned nativePipeline=4;bool progressiveOptimization=true;bool cacheTransfers=false;unsigned completionWaitUs=0;uint64_t outputChanged=0,totalCompletionWaitUs=0;int64_t changedPts[32]{};unsigned changedCount=0;
     PictureAudit* audit=nullptr;DirectBlock memory;pthread_mutex_t mutex=PTHREAD_MUTEX_INITIALIZER;pthread_cond_t changed=PTHREAD_COND_INITIALIZER;pthread_t thread{};
-    bool timestampOverflow=false;bool decoderClosed=false,cancellationObserved=false;bool running=false,stopped=false,ended=false,failed=false,workerOk=false,shown=false,pending=false;unsigned head=0,count=0,highwater=0;int64_t pts=-1,lastPts=-1;
+    bool initializationComplete=false,initializationOk=false;bool timestampOverflow=false;bool decoderClosed=false,cancellationObserved=false;bool running=false,stopped=false,ended=false,failed=false,workerOk=false,shown=false,pending=false;unsigned head=0,count=0,highwater=0;int64_t pts=-1,lastPts=-1;
     struct Entry{SceVideodec2OutputInfo picture{};int64_t pts=-1;} entries[Slots]{};
     static uint64_t signature(const SceVideodec2OutputInfo& out){
         const auto* y=static_cast<const uint8_t*>(out.buffer);const auto* uv=y+size_t(out.pitch)*out.height;uint64_t hash=1469598103934665603ull;
@@ -25,17 +26,17 @@ class DecodeAhead {
     static bool consume(void* context,const SceVideodec2OutputInfo& out){auto& self=*static_cast<DecodeAhead*>(context);if(self.guardedOutput){if(!self.visibleTimestamps.pop(self.pts)){self.log("decode_ahead_unassociated_written_output=1");return false;}self.pending=true;}else if(!self.shown){++self.hiddenOutputs;return true;}
         if(!self.pending || self.pts<0 || (self.lastPts>=0 && self.pts<=self.lastPts))return false;
         if(self.discardBefore>=0 && self.pts<self.discardBefore){++self.prerollOutputs;self.lastPts=self.pts;self.pending=false;return true;}
-        uint64_t bytes=uint64_t(out.pitch)*out.height*3/2;if(!out.buffer || out.frame_format || !bytes || bytes>SlotBytes || bytes>out.buffer_size){self.log("decode_ahead_picture_rejected bytes=%llu cap=%zu",(unsigned long long)bytes,SlotBytes);return false;}
+        size_t SlotBytes=self.slotBytes();uint64_t bytes=uint64_t(out.pitch_bytes?out.pitch_bytes:out.pitch)*out.height*3/2;if(!out.buffer || (!self.hdr10 && out.frame_format) || !bytes || bytes>SlotBytes || bytes>out.buffer_size){self.log("decode_ahead_picture_rejected bytes=%llu cap=%zu",(unsigned long long)bytes,SlotBytes);return false;}
         if(self.completionWaitUs){uint64_t before=signature(out),begin=self.clockUs();if(sceKernelUsleep(self.completionWaitUs)!=0)return false;self.totalCompletionWaitUs+=self.clockUs()-begin;
             if(signature(out)!=before){++self.outputChanged;if(self.changedCount<32)self.changedPts[self.changedCount++]=self.pts;}}
         pthread_mutex_lock(&self.mutex);while(self.count==self.capacity && !self.stopped)pthread_cond_wait(&self.changed,&self.mutex);
         if(self.stopped){self.cancellationObserved=true;pthread_mutex_unlock(&self.mutex);return false;}unsigned slot=(self.head+self.count)%self.capacity;
         auto& entry=self.entries[slot];entry.picture=out;entry.picture.buffer=static_cast<uint8_t*>(self.memory.address)+slot*SlotBytes;entry.picture.buffer_size=bytes;entry.pts=self.pts;
-        uint64_t copyBegin=self.clockUs();unsigned repaired=0;if(!packNativeNv12(static_cast<const uint8_t*>(out.buffer),out.buffer_size,out.width,out.height,out.pitch,static_cast<uint8_t*>(entry.picture.buffer),SlotBytes,&repaired)){pthread_mutex_unlock(&self.mutex);self.log("decode_ahead_layout_rejected width=%u height=%u pitch=%u bytes=%llu",out.width,out.height,out.pitch,(unsigned long long)out.buffer_size);return false;}if((out.height&7) && (self.queued<3 || (repaired && self.queued%120==0)))self.log("native_nv12_padding visible_height=%u pitch=%u repaired_edge_rows=%u",out.height,out.pitch,repaired);uint64_t copied=self.clockUs()-copyBegin;
+        uint64_t copyBegin=self.clockUs();unsigned repaired=0;if(self.hdr10)memcpy(entry.picture.buffer,out.buffer,size_t(bytes));else if(!packNativeNv12(static_cast<const uint8_t*>(out.buffer),out.buffer_size,out.width,out.height,out.pitch,static_cast<uint8_t*>(entry.picture.buffer),SlotBytes,&repaired)){pthread_mutex_unlock(&self.mutex);self.log("decode_ahead_layout_rejected width=%u height=%u pitch=%u bytes=%llu",out.width,out.height,out.pitch,(unsigned long long)out.buffer_size);return false;}if((out.height&7) && (self.queued<3 || (repaired && self.queued%120==0)))self.log("native_nv12_padding visible_height=%u pitch=%u repaired_edge_rows=%u",out.height,out.pitch,repaired);uint64_t copied=self.clockUs()-copyBegin;
         if(self.audit && !self.audit->picture(entry.picture,self.pts)){pthread_mutex_unlock(&self.mutex);return false;}
         self.copyUs+=copied;if(copied>self.maxCopyUs)self.maxCopyUs=copied;++self.count;if(self.count>self.highwater)self.highwater=self.count;++self.queued;
         self.lastPts=self.pts;self.pending=false;pthread_cond_broadcast(&self.changed);pthread_mutex_unlock(&self.mutex);return true;}
-    void work(){bool inputEof=false;DecoderSession decoder(api,log,clockUs);bool ok=decoder.setProgressiveOptimization(progressiveOptimization) && decoder.setUnwrittenGuard(guardedOutput) && decoder.setCacheTransfers(cacheTransfers || guardedOutput) && decoder.open(width,height,false,guardedOutput?nativePipeline:1);decoder.setConsumer(consume,this);
+    void work(){bool inputEof=false;DecoderSession decoder(api,log,clockUs);bool ok=decoder.setProgressiveOptimization(progressiveOptimization) && decoder.setUnwrittenGuard(guardedOutput) && decoder.setCacheTransfers(cacheTransfers || guardedOutput) && decoder.open(width,height,false,guardedOutput?nativePipeline:1,hdr10);decoder.setConsumer(consume,this);pthread_mutex_lock(&mutex);initializationOk=ok;initializationComplete=true;pthread_cond_broadcast(&changed);pthread_mutex_unlock(&mutex);log("decode_ahead_initialized ok=%d before_producer=1",ok);
         while(ok && (guardedOutput?visibleSubmitted<target+prerollSubmitted:queued<target) && coded<target*8+(discardBefore>=0?1800u:0u)){const uint8_t* bytes=nullptr;size_t size=0;int64_t timestamp=-1;if(!input.front(bytes,size,timestamp)){pthread_mutex_lock(&mutex);if(stopped)cancellationObserved=true;pthread_mutex_unlock(&mutex);inputEof=input.cleanEnd();ok=inputEof;break;}
             if(audit && !audit->packet(bytes,size,timestamp)){ok=false;input.pop();break;}
             AccessUnit units[8]{};unsigned n=0,visible=0;bool visibility[8]{};ok=splitVp9(bytes,size,units,n);if(n>1)++superframes;
@@ -53,6 +54,7 @@ class DecodeAhead {
         pthread_mutex_lock(&mutex);workerOk=ok;if(!stopped && !ok)failed=true;ended=true;pthread_cond_broadcast(&changed);pthread_mutex_unlock(&mutex);
     }
 public:
+    bool hdr10=false;
     unsigned coded=0,packets=0,superframes=0,hiddenInputs=0,hiddenOutputs=0;uint64_t prerollOutputs=0,queued=0,gateWait=0,copyUs=0,maxCopyUs=0,frontWaits=0,frontWaitUs=0,maxFrontWaitUs=0;DecodeMetrics metrics;
     DecodeAhead(DecoderApi& a,VideoPacketStream& stream,Log l,uint64_t (*timer)(),unsigned w,unsigned h,unsigned pictures):api(a),input(stream),log(l),clockUs(timer),width(w),height(h),target(pictures){}
     bool canRetryLowerResolution()const{return decoderClosed && timestampOverflow;}
@@ -64,9 +66,10 @@ public:
     bool setCacheTransfers(bool enabled){if(running)return false;cacheTransfers=enabled;return true;}
     bool setCompletionWait(unsigned microseconds){if(running || microseconds>5000)return false;completionWaitUs=microseconds;return true;}
     void setAudit(PictureAudit* value){audit=value;}
-    bool open(){memory.size=capacity*SlotBytes;int rc=api.allocateDirect(0,api.directLimit(),memory.size,0x4000,12,&memory.offset);if(rc){memory.offset=-1;log("decode_ahead_allocate rc=0x%08x",static_cast<unsigned>(rc));return false;}
+    bool open(){memory.size=capacity*slotBytes();int rc=api.allocateDirect(0,api.directLimit(),memory.size,0x4000,12,&memory.offset);if(rc){memory.offset=-1;log("decode_ahead_allocate rc=0x%08x",static_cast<unsigned>(rc));return false;}
         rc=api.mapDirect(&memory.address,memory.size,0x33,0,memory.offset,0x4000);log("decode_ahead_buffer slots=%u bytes=%zu map_rc=0x%08x",capacity,memory.size,static_cast<unsigned>(rc));return !rc && memory.address;}
-    bool start(){log("decode_output_completion_wait requested_us=%u diagnostic=1",completionWaitUs);pthread_attr_t attr;int rc=pthread_attr_init(&attr);if(rc)return false;rc=pthread_attr_setstacksize(&attr,1024*1024);if(!rc)rc=pthread_create(&thread,&attr,entry,this);pthread_attr_destroy(&attr);running=!rc;log("decode_ahead_start rc=%d",rc);return running;}
+    bool start(){log("decode_output_completion_wait requested_us=%u diagnostic=1",completionWaitUs);const auto* attr=nativeWorkerAttributes.get();int rc=attr?pthread_create(&thread,attr,entry,this):ENOMEM;running=!rc;log("decode_ahead_start rc=%d",rc);return running;}
+    bool waitInitialized(){uint64_t until=clockUs()+20000000;while(clockUs()<until){pthread_mutex_lock(&mutex);bool done=initializationComplete,ok=initializationOk;pthread_mutex_unlock(&mutex);if(done)return ok;sceKernelUsleep(500);}log("decode_ahead_initialize_timeout=1");return false;}
     bool prebuffer(){uint64_t until=clockUs()+20000000;while(clockUs()<until){pthread_mutex_lock(&mutex);bool ready=count>=prebufferPictures,bad=failed || stopped || (ended && count<prebufferPictures);unsigned n=count;pthread_mutex_unlock(&mutex);
         if(bad)return false;if(ready){log("decode_ahead_prebuffer pictures=%u",n);return true;}sceKernelUsleep(500);}log("decode_ahead_prebuffer_timeout=1");return false;}
     int readiness(unsigned minimum){pthread_mutex_lock(&mutex);int state=failed || stopped || (ended && !count)?-1:count>=minimum || (ended && count)?1:0;pthread_mutex_unlock(&mutex);return state;}

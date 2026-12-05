@@ -59,7 +59,7 @@ class DecoderSession {
     unsigned frameSlot = 0,unacceptedPictures=0,otherSlotPictures=0,ownershipCount=0;
     struct Ownership {unsigned sequence=0,accepted=0,supplied=0;int returned=-1;} ownership[32]{};
     bool checkUnwritten(const SceVideodec2FrameBuffer& fb,const SceVideodec2OutputInfo& out,bool& untouched){untouched=false;if(!unwrittenGuard || !out.valid)return true;
-        if(out.buffer!=fb.buffer || out.error || out.picture_count!=1 || out.codec!=config.codec_type || !out.width || !out.height || (out.width&1) || (out.height&1) || out.width>(unsigned)config.max_width || out.height>(unsigned)config.max_height || out.pitch<out.width || out.pitch>8192 || (out.pitch_bytes && out.pitch_bytes!=out.pitch) || out.frame_format || uint64_t(out.pitch)*out.height*3/2>out.buffer_size || uint64_t(out.pitch)*out.height*3/2>frameSize)return false;
+        if(out.buffer!=fb.buffer || out.error || out.picture_count!=1 || out.codec!=config.codec_type || !out.width || !out.height || (out.width&1) || (out.height&1) || out.width>(unsigned)config.max_width || out.height>(unsigned)config.max_height || out.pitch<out.width || out.pitch>8192 || (config.profile==2 ? out.pitch_bytes!=2*out.pitch : (out.pitch_bytes && out.pitch_bytes!=out.pitch)) || (config.profile!=2 && out.frame_format) || uint64_t(out.pitch_bytes?out.pitch_bytes:out.pitch)*out.height*3/2>out.buffer_size || uint64_t(out.pitch_bytes?out.pitch_bytes:out.pitch)*out.height*3/2>frameSize)return false;
         if(!transfer(fb.buffer,frameSize))return false;const auto* bytes=static_cast<const uint8_t*>(fb.buffer);untouched=true;bool detail=++guardChecks<=32;size_t changed=0;
         for(unsigned row=0;(untouched || detail) && row<out.height*3/2;++row)for(unsigned col=0;col<out.width;++col)if(bytes[size_t(row)*out.pitch+col]!=0xa5){untouched=false;++changed;if(!detail)break;}
         if(detail)log("decoder_write_inspection check=%u active_changed=%zu active_bytes=%llu y0=%u uv0=%u allocation_last=%u pitch=%u",guardChecks,changed,(unsigned long long)(uint64_t(out.width)*out.height*3/2),bytes[0],bytes[size_t(out.pitch)*out.height],bytes[frameSize-1],out.pitch);
@@ -121,7 +121,7 @@ public:
         freeBlock(compute);
         return true;
     }
-    bool open(unsigned width, unsigned height, bool avc,unsigned pipelineDepth=4) {
+    bool open(unsigned width, unsigned height, bool avc,unsigned pipelineDepth=4,bool tenBit=false) {
         if(pipelineDepth!=1 && pipelineDepth!=4){log("decoder_pipeline_rejected depth=%u",pipelineDepth);return false;}
         if (!api.complete() || decoder || queue) {
             log("open_rejected complete=%d decoder=%d queue=%d",api.complete(),decoder!=nullptr,queue!=nullptr);
@@ -143,10 +143,18 @@ public:
         log("enter AllocateComputeQueue"); rc = api.allocateQueue(&cc,&cm,&queue);
         log("allocate_queue rc=0x%08x nonnull=%d",(unsigned)rc,queue!=nullptr);
         if (rc || !queue || !vp9Config(width,height,queue,config)) return false;
+        if(tenBit && !avc)config.profile=2;
         config.optimize_progressive=progressiveOptimization?1:0;log("decoder_progressive_optimization enabled=%d",progressiveOptimization);
         config.max_dpb_frames=dpbFrames;log("decoder_dpb max_frames=%d",dpbFrames);
         config.pipeline_depth=pipelineDepth;log("decoder_pipeline depth=%u",pipelineDepth);
         if (avc) { config.codec_type = SCE_VIDEODEC2_CODEC_AVC; config.profile = 100; config.max_level = width > 1920 || height > 1088 ? 52 : 51; }
+#ifdef PSTUBE_NATIVE_HTTPS
+        // Query only: do not allocate/create a second decoder or present SDR as HDR.
+        // Public EVO native backend uses VP9 profile 2 / shallow pipeline for 10-bit.
+        static unsigned hdrQueried=0;unsigned hdrBit=height>1440?2:1;
+        if(!avc && height>1080 && !(hdrQueried&hdrBit)){hdrQueried|=hdrBit;auto hdr=config;hdr.profile=2;hdr.pipeline_depth=1;SceVideodec2DecoderMemoryInfo requirement{};requirement.size=sizeof(requirement);
+            int hdrRc=api.queryDecoder(&hdr,&requirement);log("native_hdr_profile2_query resolution=%ux%u rc=0x%08x frame_bytes=%llu",width,height,(unsigned)hdrRc,(unsigned long long)requirement.max_frame_size);}
+#endif
         SceVideodec2DecoderMemoryInfo memory{}; memory.size = sizeof(memory);
         log("enter QueryDecoderMemoryInfo codec=%u profile=%u size=%dx%d level=%u",config.codec_type,config.profile,config.max_width,config.max_height,config.max_level);
         rc = api.queryDecoder(&config,&memory);
@@ -170,8 +178,8 @@ public:
     }
     bool picture(const SceVideodec2OutputInfo& out) {
         log("picture valid=%u error=%u count=%u codec=%u width=%u height=%u pitch=%u pitch_bytes=%u format=%u bytes=%llu",out.valid,out.error,out.picture_count,out.codec,out.width,out.height,out.pitch,out.pitch_bytes,out.frame_format,(unsigned long long)out.buffer_size);
-        if (!out.valid || out.error || !out.picture_count || out.codec != config.codec_type || !out.buffer || !out.width || !out.height || (out.height&1) || (out.width&1) || out.width > (unsigned)config.max_width || out.height > (unsigned)config.max_height || out.pitch < out.width || out.pitch > 8192 || (out.pitch_bytes && out.pitch_bytes!=out.pitch)) return false;
-        uint64_t need=uint64_t(out.pitch)*out.height*3/2;
+        if (!out.valid || out.error || !out.picture_count || out.codec != config.codec_type || !out.buffer || !out.width || !out.height || (out.height&1) || (out.width&1) || out.width > (unsigned)config.max_width || out.height > (unsigned)config.max_height || out.pitch < out.width || out.pitch > 8192 || (config.profile==2 ? out.pitch_bytes!=2*out.pitch : (out.pitch_bytes && out.pitch_bytes!=out.pitch))) return false;
+        uint64_t need=uint64_t(out.pitch_bytes?out.pitch_bytes:out.pitch)*out.height*3/2;
         uintptr_t start=reinterpret_cast<uintptr_t>(frames.address), pointer=reinterpret_cast<uintptr_t>(out.buffer);
         if (pointer < start || pointer-start >= frames.size || need > frames.size-(pointer-start) || need > out.buffer_size) return false;
         if(!transfer(out.buffer,static_cast<size_t>(need)))return false;

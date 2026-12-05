@@ -1,4 +1,5 @@
 #pragma once
+#include "native_comments.h"
 #include "../../src/content_services.h"
 #include <map>
 #include "../../src/player_features.h"
@@ -6,9 +7,11 @@
 #include "../../src/shared/app_ui.h"
 namespace pstube_native {
 inline unsigned NativeEndMode=0;
+inline bool NativeHdrEnabled=true,NativeHdrChanged=false;
 inline unsigned NativeSidePanel=0,NativePanelScroll=0;inline std::string NativeVideoDescription;inline unsigned NativeAudioBufferedMs=0;inline uint64_t NativeAudioUnderruns=0;
 inline smarttube::PlayerFeatures NativeFeatures;inline std::string NativeFeaturesVideoId,NativeFeatureStatus,NativeOpenChannel;
-inline bool NativeCommunityMetrics=true,NativeFpsCorrection=true;inline bool NativeLiveMode=false;inline bool NativeNextFetched=false;inline unsigned NativeFeatureDestination=0;
+inline bool NativeCommunityMetrics=true,NativeFpsCorrection=true;inline bool NativeLiveVp9=false,NativeLiveHevc=false;
+inline bool NativeLiveMode=false;inline bool NativeNextFetched=false;inline unsigned NativeFeatureDestination=0;
 inline std::shared_ptr<smarttube::Image> NativeChannelImage;
 inline std::vector<smarttube::CaptionCue> NativeCaptions;inline int NativeCaptionIndex=-1;
 inline bool (*NativeReadMenu)(void*,uint32_t&)=nullptr;inline void* NativeReadMenuContext=nullptr;

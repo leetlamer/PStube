@@ -6,7 +6,7 @@ extern "C" {
 #include <libavutil/pixfmt.h>
 }
 namespace pstube_native {
-inline std::shared_ptr<smarttube::Image> decodeNativeJpeg(const char* bytes,size_t count,void (*log)(const char*,...)=nullptr,uint32_t* output=nullptr,size_t outputPixels=0,std::shared_ptr<void> owner={},smarttube::Rect region={},unsigned outputWidth=480,unsigned outputHeight=270,bool exactGeometry=false,unsigned cropPercent=100){
+inline std::shared_ptr<smarttube::Image> decodeNativeJpeg(const char* bytes,size_t count,void (*log)(const char*,...)=nullptr,uint32_t* output=nullptr,size_t outputPixels=0,std::shared_ptr<void> owner={},smarttube::Rect region={},unsigned outputWidth=480,unsigned outputHeight=270,bool exactGeometry=false,unsigned cropPercent=100,bool wholeImage=false){
     if(!outputWidth || !outputHeight || outputWidth>1280 || outputHeight>1920 || size_t(outputWidth)*outputHeight>1280*1920)return {};
     if(cropPercent<80 || cropPercent>100)return {};
     const size_t outputCount=size_t(outputWidth)*outputHeight;
@@ -38,6 +38,7 @@ inline std::shared_ptr<smarttube::Image> decodeNativeJpeg(const char* bytes,size
     else cropHeight=f.width*int(outputHeight)/int(outputWidth);
     cropWidth=std::max(1,cropWidth);cropHeight=std::max(1,cropHeight);
     cropWidth=std::max(1,cropWidth*int(cropPercent)/100);cropHeight=std::max(1,cropHeight*int(cropPercent)/100);int cropX=(f.width-cropWidth)/2,cropY=(f.height-cropHeight)/2;
+    if(wholeImage){cropX=cropY=0;cropWidth=f.width;cropHeight=f.height;}
     if(region.w || region.h){if(region.x<0 || region.y<0 || region.w<=0 || region.h<=0 || region.w>f.width || region.h>f.height || region.x>f.width-region.w || region.y>f.height-region.h)return {};cropX=region.x;cropY=region.y;cropWidth=region.w;cropHeight=region.h;}
     const smarttube::Rect fit{0,0,int(outputWidth),int(outputHeight)};
     auto clamp=[](int v){return static_cast<uint32_t>(v<0?0:v>255?255:v);};

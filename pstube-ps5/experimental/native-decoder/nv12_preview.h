@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <algorithm>
+#include <string.h>
 namespace pstube_native {
 struct PreviewRect {unsigned x,y,w,h;};
 inline PreviewRect previewRect(unsigned w,unsigned h,unsigned ow,unsigned oh){unsigned dw=ow,dh=oh;if(uint64_t(w)*oh>uint64_t(h)*ow)dh=std::max(1u,unsigned(uint64_t(h)*ow/w));else dw=std::max(1u,unsigned(uint64_t(w)*oh/h));return {(ow-dw)/2,(oh-dh)/2,dw,dh};}
@@ -17,11 +18,19 @@ inline uint32_t previewRgb(unsigned y,unsigned u,unsigned v) {
 inline bool previewNv12(const uint8_t* source,size_t bytes,unsigned width,unsigned height,unsigned pitch,
                         uint32_t* output,size_t words,unsigned outWidth,unsigned outHeight,unsigned beginRow=0,unsigned endRow=0) {
     if(!source || !output || !width || !height || (width&1) || (height&1) || pitch<width ||
-       !outWidth || !outHeight || width>3840 || height>2160 || pitch>8192 ||
+       !outWidth || !outHeight || outWidth>3840 || outHeight>2160 || width>3840 || height>2160 || pitch>8192 ||
        uint64_t(pitch)*height*3/2>bytes || uint64_t(outWidth)*outHeight>words) return false;
     if(!endRow)endRow=outHeight;if(beginRow>endRow || endRow>outHeight)return false;
+    if(width==outWidth && height==outHeight){
+        const uint8_t* uv=source+size_t(pitch)*height;
+        for(unsigned y=beginRow;y<endRow;++y){const uint8_t* luma=source+size_t(y)*pitch;const uint8_t* chroma=uv+size_t(y/2)*pitch;uint32_t* row=output+size_t(y)*outWidth;
+            for(unsigned x=0;x<width;x+=2){unsigned u=chroma[x],v=chroma[x+1];row[x]=previewRgb(luma[x],u,v);row[x+1]=previewRgb(luma[x+1],u,v);}}
+        return true;
+    }
     const auto fit=previewRect(width,height,outWidth,outHeight);
+    unsigned sourceX[3840];for(unsigned x=0;x<fit.w;++x)sourceX[x]=uint64_t(x)*width/fit.w;
     const uint8_t* uv=source+size_t(pitch)*height;
+    if(fit.w>=width && fit.h>=height){unsigned lastSy=UINT32_MAX;for(unsigned y=beginRow;y<endRow;++y){uint32_t* row=output+size_t(y)*outWidth;if(y<fit.y || y>=fit.y+fit.h){std::fill(row,row+outWidth,0xff000000u);continue;}unsigned sy=uint64_t(y-fit.y)*height/fit.h;if(y>beginRow && sy==lastSy){memcpy(row,row-outWidth,size_t(outWidth)*4);continue;}lastSy=sy;std::fill(row,row+fit.x,0xff000000u);std::fill(row+fit.x+fit.w,row+outWidth,0xff000000u);const uint8_t* luma=source+size_t(sy)*pitch;const uint8_t* chroma=uv+size_t(sy/2)*pitch;unsigned previous=UINT32_MAX;uint32_t color=0;for(unsigned x=0;x<fit.w;++x){unsigned sx=sourceX[x];if(sx!=previous){color=previewRgb(luma[sx],chroma[sx&~1u],chroma[(sx&~1u)+1]);previous=sx;}row[fit.x+x]=color;}}return true;}
     for(unsigned y=beginRow;y<endRow;++y) {
         if(y<fit.y || y>=fit.y+fit.h){std::fill(output+size_t(y)*outWidth,output+size_t(y+1)*outWidth,0xff000000u);continue;}
         unsigned sy=uint64_t(y-fit.y)*height/fit.h;
@@ -29,7 +38,7 @@ inline bool previewNv12(const uint8_t* source,size_t bytes,unsigned width,unsign
         const uint8_t* chroma=uv+size_t(sy/2)*pitch;
         for(unsigned x=0;x<outWidth;++x) {
             if(x<fit.x || x>=fit.x+fit.w){output[size_t(y)*outWidth+x]=0xff000000u;continue;}
-            unsigned sx=uint64_t(x-fit.x)*width/fit.w;
+            unsigned sx=sourceX[x-fit.x];
             output[size_t(y)*outWidth+x]=previewRgb(luma[sx],chroma[sx&~1u],chroma[(sx&~1u)+1]);
         }
     }

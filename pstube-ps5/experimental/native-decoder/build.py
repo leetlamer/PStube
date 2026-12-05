@@ -2,6 +2,7 @@
 """Build an isolated native-module query probe, never deploy or register a title."""
 from pathlib import Path
 import hashlib,json,subprocess,shutil,sys
+from title_metadata import versioned_title
 ROOT=Path(__file__).resolve().parents[3]
 APP=ROOT/'pstube-ps5'; HERE=Path(__file__).resolve().parent
 REV='08bcab5de76cb7507ecc0bc3e1d4bca9bea13788'
@@ -14,7 +15,7 @@ AUDIO='--audio' in sys.argv
 PACED='--paced' in sys.argv or AUDIO or MEDIA
 PRESENT='--present' in sys.argv or PACED
 SUSTAINED='--sustained' in sys.argv or PRESENT
-BUILD=APP/('build/native-v171' if HTTPS else 'build/native-v028' if HTTP else 'build/native-v027' if BUFFERED else 'build/native-v026' if MEDIA else 'build/native-v025' if AUDIO else 'build/native-v024' if PACED else 'build/native-v023' if PRESENT else 'build/native-v022' if SUSTAINED else 'build/native-v021'); OUT=BUILD/'module'; SDK=ROOT/'vendor/ps5-payload-sdk'
+BUILD=APP/('build/native-v196' if HTTPS else 'build/native-v028' if HTTP else 'build/native-v027' if BUFFERED else 'build/native-v026' if MEDIA else 'build/native-v025' if AUDIO else 'build/native-v024' if PACED else 'build/native-v023' if PRESENT else 'build/native-v022' if SUSTAINED else 'build/native-v021'); OUT=BUILD/'module'; SDK=ROOT/'vendor/ps5-payload-sdk'
 LD=ROOT/'build/tools/ld.lld'
 commands=[]
 def run(args):
@@ -27,11 +28,18 @@ def main():
     tool=BUILD/'host/ps5-native-tool'; libc=BUILD/'host/libc-builder'
     run(['/usr/bin/clang++','-std=c++20','-O2','-Wall','-Wextra','-Werror',*[NATIVE/n for n in ('native_app_builder.cpp','self_container.cpp','elf_object.cpp','sce_module_writer.cpp')],'-lz','-o',tool])
     run(['/usr/bin/clang++','-std=c++20','-O2','-Wall','-Wextra','-Werror',NATIVE/'libc_builder.cpp','-o',libc])
-    font=(APP/'assets/Gontserrat-Regular.ttf').read_bytes()
+    if HTTPS:
+        version=int(BUILD.name.split('v')[-1])
+        metadata=versioned_title(json.loads((HERE/'title-template.json').read_text()),version)
+        (OUT/'sce_sys/param.json').write_text(json.dumps(metadata,indent=2)+'\n')
+    font=(APP/'assets/NotoSans-Regular.ttf').read_bytes()
     (BUILD/'native_ui_font.h').write_text('#pragma once\ninline const unsigned char NativeUiFont[]={'+','.join(map(str,font))+'};\n')
+    with (BUILD/'native_ui_font.h').open('a') as header:
+        symbols=(APP/'assets/DejaVuSans.ttf').read_bytes()
+        header.write('inline const unsigned char NativeSymbolFont[]={'+','.join(map(str,symbols))+'};\n')
     flags=['-target','x86_64-sie-ps5','-isysroot',str(SDK),'-isystem',str(SDK/'target/include/c++/v1'),'-isystem',str(SDK/'target/include'),'-O2','-g','-fPIC','-fvisibility=hidden','-fvisibility-nodllstorageclass=default','-fno-stack-protector','-fno-plt','-ffunction-sections','-fdata-sections','-Wall','-Wextra','-Werror']
     for name,source in [('main',HERE/'payload_probe.cpp'),('app_crt',NATIVE/'app_crt.cpp')]:
-        run(['/usr/bin/clang++',*flags,'-std=c++17','-fno-exceptions','-fno-rtti','-DPSTUBE_REGISTERED_TITLE',*(['-DPSTUBE_NATIVE_SUSTAINED'] if SUSTAINED else []),*(['-DPSTUBE_NATIVE_PRESENT'] if PRESENT else []),*(['-DPSTUBE_NATIVE_PACED'] if PACED else []),*(['-DPSTUBE_NATIVE_AUDIO'] if AUDIO else []),*(['-DPSTUBE_NATIVE_MEDIA','-I'+str(APP/'build/codecs/install/include')] if MEDIA else []),*(['-DPSTUBE_NATIVE_BUFFERED'] if BUFFERED else []),*(['-DPSTUBE_NATIVE_HTTP','-I'+str(ROOT/'vendor/pacbrew-v0.40.2/user/homebrew/include')] if HTTP else []),*(['-DPSTUBE_NATIVE_HTTPS','-DPSTUBE_NATIVE_ALLOC_AUDIT','-DPSTUBE_NATIVE_POOL_PROBE','-DPSTUBE_NATIVE_BETA_UI','-I'+str(BUILD)] if HTTPS else []),'-c',source,'-o',BUILD/(name+'.o')])
+        run(['/usr/bin/clang++',*flags,'-std=c++17','-fno-exceptions','-fno-rtti','-DPSTUBE_REGISTERED_TITLE',*(['-DPSTUBE_NATIVE_SUSTAINED'] if SUSTAINED else []),*(['-DPSTUBE_NATIVE_PRESENT'] if PRESENT else []),*(['-DPSTUBE_NATIVE_PACED'] if PACED else []),*(['-DPSTUBE_NATIVE_AUDIO'] if AUDIO else []),*(['-DPSTUBE_NATIVE_MEDIA','-I'+str(APP/'build/codecs/install/include')] if MEDIA else []),*(['-DPSTUBE_NATIVE_BUFFERED'] if BUFFERED else []),*(['-DPSTUBE_NATIVE_HTTP','-I'+str(ROOT/'vendor/pacbrew-v0.40.2/user/homebrew/include')] if HTTP else []),*(['-DPSTUBE_NATIVE_HTTPS','-DPSTUBE_NATIVE_ALLOC_AUDIT','-DPSTUBE_NATIVE_POOL_PROBE','-DPSTUBE_NATIVE_BETA_UI','-DPSTUBE_PREPARED_TRUST','-I'+str(BUILD)] if HTTPS else []),'-c',source,'-o',BUILD/(name+'.o')])
     if HTTPS:
         for sharedName in ['core','json','app_state','app_ui','oauth','tv_oauth','live_hls']:
             run(['/usr/bin/clang++',*flags,'-std=c++17','-fno-exceptions','-fno-rtti','-I'+str(APP/'third_party'),'-DSTBI_NO_THREAD_LOCALS','-c',APP/('src/shared/'+sharedName+'.cpp'),'-o',BUILD/(sharedName+'.o')])
@@ -50,7 +58,7 @@ def main():
         run(['/usr/bin/clang',*flags,'-I'+str(ports/'include'),'-c',APP/'src/console_curl.c','-o',BUILD/'console_curl.o'])
         networkInputs=[BUILD/'console_curl.o','--start-group',*[ports/'lib'/('lib'+n+'.a') for n in ['curl','ssl','crypto','psl','zstd','z']],'--end-group','--wrap=fcntl']
         if HTTPS:networkInputs += [BUILD/'core.o',BUILD/'json.o',BUILD/'app_state.o',BUILD/'app_ui.o',BUILD/'oauth.o',BUILD/'tv_oauth.o',BUILD/'live_hls.o',SDK/'target/lib/libc++.a',SDK/'target/lib/libc++abi.a',SDK/'target/lib/libunwind.a']
-        if HTTPS:networkInputs += ['--wrap='+n for n in ['av_malloc','av_mallocz','av_realloc','av_realloc_f','posix_memalign','realloc','free','av_free']]
+        if HTTPS:networkInputs += ['--wrap='+n for n in ['malloc','calloc','av_malloc','av_mallocz','av_realloc','av_realloc_f','posix_memalign','realloc','free','av_free']]
     codecInputs=[]
     if MEDIA:
         codecInputs=['--start-group',*[APP/'build/codecs/install/lib'/('lib'+n+'.a') for n in ['avformat','swresample','avcodec','avutil']],'--end-group']
@@ -68,6 +76,6 @@ def main():
     (OUT/'sce_module/libc.prx').write_bytes(outputs[0]);shutil.copy2(APP/'sce_sys/icon0.png',OUT/'sce_sys/icon0.png')
     run([tool,'self','--inspect','--in',OUT/'eboot.bin'])
     hashes={str(p.relative_to(BUILD)):hashlib.sha256(p.read_bytes()).hexdigest() for p in (OUT/'eboot.bin',OUT/'sce_module/libc.prx',BUILD/'native-module.elf',BUILD/'main.o')}
-    (BUILD/'manifest.json').write_text(json.dumps({'reference_commit':REV,'stage':'Native Beta 171: canonical subscription channel discovery, WEB live results and held fast scrolling' if HTTPS else 'unverified repeated-frame timing test' if SUSTAINED else 'rebuilt picture probe; see matching console evidence','deployed':False,'title_registered':False,'param_json_omitted':'Choose a collision-checked homebrew title ID after console inventory before packaging/deployment','sha256':hashes,'commands':commands},indent=2))
+    (BUILD/'manifest.json').write_text(json.dumps({'reference_commit':REV,'stage':'Native PStube v.196: Cached 4K playback controls, parallel tiling and account history' if HTTPS else 'unverified repeated-frame timing test' if SUSTAINED else 'rebuilt picture probe; see matching console evidence','deployed':False,'title_registered':False,'title_metadata':'App-owned metadata generated from the existing registered title template' if HTTPS else 'omitted for isolated probe','sha256':hashes,'commands':commands},indent=2))
     print('PASS: isolated native test built; container integrity valid. No upload or console execution performed by this script.')
 if __name__=='__main__':main()

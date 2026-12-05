@@ -195,7 +195,7 @@ int main(int argc,char** argv) {
     // ShadowMount exposes /data in this isolated title. Keep diagnostics outside
     // download0's container so they survive sandbox teardown and FTP can read them.
     #ifdef PSTUBE_NATIVE_HTTPS
-    logFile=fopen("/data/pstube-native-title-v171.log","a");if(logFile){fprintf(logFile,"\n=== V171 launch: previous run retained ===\n");fflush(logFile);}
+    logFile=fopen("/data/pstube-native-title-v196.log","a");if(logFile){fprintf(logFile,"\n=== V196 launch: previous run retained ===\n");fflush(logFile);}
 #elif defined(PSTUBE_NATIVE_HTTP)
     logFile=fopen("/data/pstube-native-title-v028.log","w");
 #elif defined(PSTUBE_NATIVE_BUFFERED)
@@ -220,6 +220,16 @@ int main(int argc,char** argv) {
     note("real_user_session rc=0x%08x init=0x%08x present=%d",(unsigned)status,(unsigned)init,status==0 && user>=0);
     if(status!=0 || user<0) {note("context_rejected=1 decoder_calls=0");if(logFile) fclose(logFile);return 1;}
     pstube_native::DecoderApi api{};bool ok=bindApi(api);
+#ifdef PSTUBE_NATIVE_ALLOC_AUDIT
+    struct ProcessMediaPool {pstube_native::DecoderApi& api;int64_t offset=-1;void* address=nullptr;bool bound=false;
+        bool open(){if(api.allocateDirect(0,api.directLimit(),pstube_native::LiveAllocationPool::Bytes,0x4000,12,&offset))return false;int rc=api.mapDirect(&address,pstube_native::LiveAllocationPool::Bytes,0x33,0,offset,0x4000);bound=!rc && address && pstube_native::liveAllocationPool.bind(address);note("native_process_media_pool bound=%d bytes=%zu",bound,pstube_native::LiveAllocationPool::Bytes);return bound;}
+        ~ProcessMediaPool(){if(bound && !pstube_native::liveAllocationPool.unbind()){note("native_process_media_pool retained=1 live=%u",pstube_native::liveAllocationPool.live);return;}if(address)api.unmap(address,pstube_native::LiveAllocationPool::Bytes);if(offset>=0)api.releaseDirect(offset,pstube_native::LiveAllocationPool::Bytes);}
+    } mediaPool{api};if(ok)ok=mediaPool.open();
+#endif
+    note("native_allocator_mode restored_v176=1 process_pool=1 cached_controls=1");
+#ifdef PSTUBE_NATIVE_MEDIA
+    if(ok){ok=pstube_native::nativeWorkerAttributes.prepare();note("native_worker_attributes prepared=%d stack_bytes=1048576 before_browse=1",ok);}
+#endif
     unsigned pictures=0;
     if(ok && !decode) {
         pstube_native::DecoderSession session(api,note);
@@ -314,6 +324,10 @@ int main(int argc,char** argv) {
         if(ok) {ok=fixture(api,"vp9-2160.ivf",3840,2160,false);if(ok) ++pictures;}
 #endif
     }
+#ifdef PSTUBE_NATIVE_ALLOC_AUDIT
+    note("native_process_media_pool_limits records=%zu bytes=%zu record_exhausted=%u space_exhausted=%u",pstube_native::LiveAllocationPool::RecordCapacity,pstube_native::LiveAllocationPool::Bytes,pstube_native::liveAllocationPool.recordExhausted,pstube_native::liveAllocationPool.spaceExhausted);
+    note("native_process_media_pool_usage live=%u peak=%u recovered=%u invalid=%u",pstube_native::liveAllocationPool.live,pstube_native::liveAllocationPool.peak,pstube_native::liveAllocationPool.recoveries,pstube_native::liveAllocationPool.invalid);
+#endif
     note("probe_complete success=%d fixture_pictures=%u registered_context_required_if_decode_rejected=1",ok,pictures);
     if(logFile) fclose(logFile);logFile=nullptr;
     // A native title exits through SystemService, not libkernel's raw exit syscall.

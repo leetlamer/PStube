@@ -6,7 +6,7 @@ namespace pstube_native {
 class NativePreviewRequest {
     CURL* easy=nullptr;CURLM* multi=nullptr;curl_slist* headers=nullptr;bool completed=false;
     smarttube::Request request;Log log;StoryboardDocument document;
-    static size_t write(char* bytes,size_t size,size_t count,void* opaque){auto& self=*static_cast<NativePreviewRequest*>(opaque);if(self.metadata)return StoryboardDocument::write(bytes,size,count,&self.document);if(size && count>SIZE_MAX/size)return 0;size_t n=size*count;if(self.body.size()>262144 || n>262144-self.body.size())return 0;self.body.append(bytes,n);return n;}
+    static size_t write(char* bytes,size_t size,size_t count,void* opaque){auto& self=*static_cast<NativePreviewRequest*>(opaque);if(self.metadata)return StoryboardDocument::write(bytes,size,count,&self.document);if(size && count>SIZE_MAX/size)return 0;size_t n=size*count;if(self.body.size()>524288 || n>524288-self.body.size())return 0;self.body.append(bytes,n);return n;}
     void release(){if(multi && easy)curl_multi_remove_handle(multi,easy);if(easy)curl_easy_cleanup(easy);if(multi)curl_multi_cleanup(multi);curl_slist_free_all(headers);easy=nullptr;multi=nullptr;headers=nullptr;}
 public:
     std::string body;bool ok=false,metadata=false;std::string url;

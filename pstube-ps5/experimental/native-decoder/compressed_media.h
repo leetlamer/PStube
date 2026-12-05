@@ -1,4 +1,5 @@
 #pragma once
+#include "native_worker_attributes.h"
 extern "C" {
 #include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>
@@ -92,7 +93,7 @@ public:
         port=sceAudioOutOpen(PS5_USER_ID_SYSTEM,0,0,1024,48000,1);log("media_audio_open handle=0x%08x user=system type=main index=0 frames=1024 rate=48000 format=s16_stereo audible_confirmation_required=1",(unsigned)port);return port>=1;}
     bool write(const int16_t* data,unsigned samples){while(samples){unsigned n=samples<1024-partial?samples:1024-partial;memcpy(pending+partial*2,data,n*4);partial+=n;data+=n*2;samples-=n;if(partial==1024 && !block()) return false;}return true;}
     bool start(){if(started) return true;pthread_mutex_lock(&mutex);bool ready=count>0;pthread_mutex_unlock(&mutex);if(!ready){log("media_audio_prebuffer_empty=1");return false;}
-        pthread_attr_t attr;int rc=pthread_attr_init(&attr);if(!rc){rc=pthread_attr_setstacksize(&attr,1024*1024);if(!rc) rc=pthread_create(&thread,&attr,entry,this);pthread_attr_destroy(&attr);}pthread_mutex_lock(&mutex);started=rc==0;pthread_mutex_unlock(&mutex);log("media_audio_start rc=%d",rc);return started;}
+        const auto* attr=nativeWorkerAttributes.get();int rc=attr?pthread_create(&thread,attr,entry,this):ENOMEM;pthread_mutex_lock(&mutex);started=rc==0;pthread_mutex_unlock(&mutex);log("media_audio_start rc=%d",rc);return started;}
     bool endInput(){
         if(partial){memset(pending+partial*2,0,(1024-partial)*4);if(!block())return false;}
         pthread_mutex_lock(&mutex);ending=true;pthread_mutex_unlock(&mutex);return true;
@@ -116,7 +117,10 @@ public:
             bool bad=failed || stop;bool ready=origin && !rebuffering;uint64_t now=clockUs();target=origin+timestamp;
             if(sampleClock){uint64_t elapsed=lastAcceptedUs && now>lastAcceptedUs?now-lastAcceptedUs:0;if(elapsed>21333)elapsed=21333;
                 uint64_t mediaUs=frames>=1024?(frames-1024)*1000000/48000+elapsed:0;
-                lastMediaUs=mediaUs;ready=frames>=1024 && mediaUs>=timestamp;target=now;}
+                // A large source timestamp gap can need more than ten seconds of
+                // healthy audio playback. Timeout only when audio stops advancing.
+                if(mediaUs>lastMediaUs || pauseRequested)until=now+10000000;
+                lastMediaUs=mediaUs;ready=frames>=1024 && !pauseRequested && !rebuffering && mediaUs>=timestamp;target=now;}
 
             pthread_mutex_unlock(&mutex);if(bad)return false;
             // Recheck the audio clock while waiting, so a new underrun freezes video.

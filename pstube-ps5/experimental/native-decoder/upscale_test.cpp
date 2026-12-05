@@ -1,0 +1,6 @@
+#include "nv12_preview.h"
+#include <cassert>
+#include <vector>
+#include <cstdio>
+using namespace pstube_native;
+int main(){for(auto size:{std::pair<unsigned,unsigned>{1920,1080},{2560,1440},{720,1280}}){unsigned w=size.first,h=size.second,ow=3840,oh=2160,pitch=w+32;std::vector<uint8_t> bytes(size_t(pitch)*h*3/2);for(size_t i=0;i<bytes.size();++i)bytes[i]=uint8_t(i*31+i/59);std::vector<uint32_t> actual(size_t(ow)*oh,0),split(actual.size(),0);assert(previewNv12(bytes.data(),bytes.size(),w,h,pitch,actual.data(),actual.size(),ow,oh));assert(previewNv12(bytes.data(),bytes.size(),w,h,pitch,split.data(),split.size(),ow,oh,0,1001));assert(previewNv12(bytes.data(),bytes.size(),w,h,pitch,split.data(),split.size(),ow,oh,1001,oh));assert(actual==split);auto fit=previewRect(w,h,ow,oh);for(unsigned y=0;y<oh;++y)for(unsigned x=0;x<ow;++x){uint32_t expected=0xff000000u;if(x>=fit.x && x<fit.x+fit.w && y>=fit.y && y<fit.y+fit.h){unsigned sx=uint64_t(x-fit.x)*w/fit.w,sy=uint64_t(y-fit.y)*h/fit.h;const uint8_t* chroma=bytes.data()+size_t(pitch)*h+size_t(sy/2)*pitch;expected=previewRgb(bytes[size_t(sy)*pitch+sx],chroma[sx&~1u],chroma[(sx&~1u)+1]);}assert(actual[size_t(y)*ow+x]==expected);}}puts("PASS: optimized 1080/1440/portrait upscaling matches independent reference pixels, padded pitch, borders and split worker ranges");}

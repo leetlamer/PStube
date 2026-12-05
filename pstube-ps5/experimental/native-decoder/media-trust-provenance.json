@@ -1,0 +1,48 @@
+{
+  "source": "existing runtime fixture pstube-ca.pem",
+  "source_sha256": "9dae8d76e55cb08991f2b672d58999ea15560d910759c16b544f843bdffbb994",
+  "subset_sha256": "c6bb45ec841b837d50c43bec403f89e355dcc9ed5142cf58f1cef559246b0b53",
+  "bytes": 13276,
+  "certificates": [
+    {
+      "subject": "subject= /OU=GlobalSign ECC Root CA - R4/O=GlobalSign/CN=GlobalSign",
+      "sha256": "904cebfa54e2050499e7084a38adf3b4a4487474242d13e35647a241e36b8588"
+    },
+    {
+      "subject": "subject= /OU=GlobalSign ECC Root CA - R5/O=GlobalSign/CN=GlobalSign",
+      "sha256": "e343f890df5670f872aeb2e8f6cccaaf4f5a979b069bc5f314d3f96d6d96a1b3"
+    },
+    {
+      "subject": "subject= /OU=GlobalSign Root CA - R3/O=GlobalSign/CN=GlobalSign",
+      "sha256": "3d0440e1a3e0ad841f123246ce52640602282ce227e09fc69d8494aa63050848"
+    },
+    {
+      "subject": "subject= /OU=GlobalSign Root CA - R6/O=GlobalSign/CN=GlobalSign",
+      "sha256": "b9fdb7e7047369f9ba72064e3dba99cc2f2488e5808bcee501a8ed751549d94a"
+    },
+    {
+      "subject": "subject= /C=BE/O=GlobalSign nv-sa/OU=Root CA/CN=GlobalSign Root CA",
+      "sha256": "11e086341bb8bf7d0a3519253b6c232a55744b8391dc188c2e4a4bbf7b2e3f49"
+    },
+    {
+      "subject": "subject= /C=US/O=Google Trust Services LLC/CN=GTS Root R1",
+      "sha256": "c7cf35b7a5c9cda6a45366e12d88e54da95c38f87daf503fdbd910b8a05c5981"
+    },
+    {
+      "subject": "subject= /C=US/O=Google Trust Services LLC/CN=GTS Root R2",
+      "sha256": "5497073901ca63da29eb6ef264b8a5773377f34b206b7b7109183f87af52c0ff"
+    },
+    {
+      "subject": "subject= /C=US/O=Google Trust Services LLC/CN=GTS Root R3",
+      "sha256": "816b258e3c96029f7ce6b1e12ac405947531e70d296b14f0bb0cf507da661fff"
+    },
+    {
+      "subject": "subject= /C=US/O=Google Trust Services LLC/CN=GTS Root R4",
+      "sha256": "26019f561ab3dc952588d6cbfd6afbcca439d8202fc1b3160bd00c3923696f51"
+    },
+    {
+      "subject": "subject= /C=US/O=Internet Security Research Group/CN=ISRG Root X1",
+      "sha256": "bd6681410fb05ecd2b414afa3b02e285132cd289f9cad10e5c850fc9888e576e"
+    }
+  ]
+}

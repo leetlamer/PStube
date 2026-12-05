@@ -10,6 +10,7 @@ struct PlayerOverlay {
         static const uint8_t digits[10][7]={{14,17,19,21,25,17,14},{4,12,4,4,4,4,14},{14,17,1,2,4,8,31},{30,1,1,14,1,1,30},{2,6,10,18,31,2,2},{31,16,16,30,1,1,30},{14,16,16,30,17,17,14},{31,1,2,4,8,8,8},{14,17,17,14,17,17,14},{14,17,17,15,1,1,14}};
         for(;*str;++str,x+=6*scale){char c=*str;if(c>='0' && c<='9'){for(int row=0;row<7;++row)for(int col=0;col<5;++col)if(digits[c-'0'][row]&(16>>col))probe::rect(pixels,x+col*scale,y+row*scale,scale,scale,0xfff7f4ef,width,height);}else if(c==':'){probe::rect(pixels,x+2*scale,y+2*scale,scale,scale,0xfff7f4ef,width,height);probe::rect(pixels,x+2*scale,y+5*scale,scale,scale,0xfff7f4ef,width,height);}else {char letter[]={c,0};probe::text(pixels,x,y,letter,scale,width,height);}}
     }
+    static void clippedText(uint32_t* pixels,int x,int y,const char* value,int scale,unsigned maxWidth,unsigned width,unsigned height){if(!value || scale<1)return;char bounded[160];size_t limit=std::min<size_t>(sizeof(bounded)-1,maxWidth/(6u*unsigned(scale))),n=0;while(n<limit && value[n]){bounded[n]=value[n];++n;}bounded[n]=0;text(pixels,x,y,bounded,scale,width,height);}
     void draw(uint32_t* pixels,unsigned width,unsigned height,uint64_t now) const {
         if(!pixels || width<640 || height<360 || !visible(now))return;
         int y=static_cast<int>(height)-230;

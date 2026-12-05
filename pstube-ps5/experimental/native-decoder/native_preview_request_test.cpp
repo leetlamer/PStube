@@ -25,6 +25,7 @@ case CURLOPT_CAINFO:state.ca=std::string(va_arg(args,const char*))=="/app0/fixtu
 }
 void console_curl_setup(CURL*){}
 CURLcode nativeTrust(CURL*){return CURLE_OK;}
+namespace pstube_native {CURLcode nativeNetwork(CURL*){return CURLE_OK;}}
 void trace(const char*,...){}
 #undef curl_easy_setopt
 #undef curl_easy_getinfo
@@ -33,6 +34,7 @@ void trace(const char*,...){}
 #include "native_preview_request.h"
 int main(){using namespace pstube_native;NativePreviewRequest request(trace);smarttube::Request value;value.url="https://i.ytimg.com/sb/test/default.jpg";value.httpGet=true;value.accept="image/jpeg";
 response="encoded image bytes";assert(request.start(value,false) && request.busy() && !request.ready());assert(state.peer && state.host && state.ca && state.https && state.timeout==4);request.pump();assert(request.ready() && request.ok && request.body==response && !easyLive && !multiLive);request.joinReady();assert(!request.ready());
+response.assign(500000,'x');assert(request.start(value,false));request.pump();assert(request.ok && request.body.size()==500000);request.joinReady();
 result=CURLE_SSL_CACERT_BADFILE;assert(request.start(value,false));request.pump();assert(request.ready() && !request.ok && request.body.empty());request.joinReady();
 result=CURLE_OK;response=R"({"junk":[1,2],"storyboards":{"playerStoryboardSpecRenderer":{"spec":"fixture"}}})";assert(request.start(value,true));request.pump();assert(request.ok && request.body.find("fixture")!=std::string::npos && request.body.find("junk")==std::string::npos);
 assert(request.start(value,false));request.finish();assert(!request.busy() && !request.ready() && !easyLive && !multiLive && !attached);

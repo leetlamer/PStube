@@ -123,4 +123,5 @@ int main(int argc,char** argv){
  fault=1;YouTubeSelection rejected;assert(!resolveYouTube(rejected,log));fault=2;assert(!resolveYouTube(rejected,log));fault=3;assert(!probeYouTubeAudio(source,log));assert(active==0);
  {HttpRangeReader reader(log,100);assert(!reader.openHttps("https://evilgooglevideo.com/videoplayback","/app0/fixtures/pstube-ca.pem","test"));assert(!reader.openHttps("https://user@r1.googlevideo.com/videoplayback","/app0/fixtures/pstube-ca.pem","test"));}
  puts("PASS: existing resolver profile fallback, malformed/signature rejection, HTTPS restrictions/TLS failure, real Opus decode and native-mock first keyframe");
+ return 0;
 }
