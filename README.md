@@ -1,22 +1,33 @@
 <p align="center"><img src="pstube-ps5/branding/GlossyBluePStubePlayButton.png" alt="PStube" width="180"></p>
 
-# PStube Native 1.0.0
+# PStube v.1.1.0
 
 **An ad-free YouTube experience for PlayStation 5, with no paid subscription required.**
 
-The first stable PStube Native release is here, based on the owner-tested V171 build.
+Watch in 4K HDR, browse comments and keep your YouTube history in sync across devices.
 Launch directly from the PS5 home screen. **OnionHEN and websrv are not required.**
 A compatible jailbroken PS5 and native app loader/registration setup, such as
 ShadowMount, are still required. This is not an app for an unmodified retail PS5.
 
-[Download 1.0.0](https://github.com/leetlamer/PStube/releases/tag/native-v1.0.0) ·
+[Download 1.1.0](https://github.com/leetlamer/PStube/releases/tag/native-v1.1.0) ·
 [Install or update](docs/NATIVE_INSTALL.md) · [Features and limits](docs/NATIVE_FEATURES.md)
+
+## New since 1.0.0
+
+- **Watch in 4K and HDR.** On a compatible TV, regular videos can now display at up to 4K and 60 frames per second. Turn HDR on or off in the player for supported 1440p and 4K HDR10 videos. Stats shows the source picture size and what the PS5 is sending to the TV.
+- **Pick up on another device.** When you watch a regular video while signed in, PStube saves it to your YouTube account history. You can find it later on your phone, tablet or TV. Cross-device history was confirmed in the release test.
+- **Use the controls during playback.** Opening the controls or Stats costs less time per frame, especially in 4K. Controls felt more responsive in console testing.
+- **Start, seek and change quality more reliably.** PStube buffers video and audio ahead, handles larger 4K frames and can retry temporary connection failures. Seek previews can load when you move beyond the pictures already downloaded.
+- **Read comments while watching.** Open Comments to read alongside the video, with clearer text, line wrapping and support for common emoji. Comments are read-only. The channel button shows its picture when available.
+- **Browse with fewer waits.** PStube gives nearby thumbnails priority and remembers downloaded pictures, channel icons and video details. Lists scroll more smoothly and use a more readable font.
+- **Use a compatible TV remote.** With HDMI Device Link enabled, supported remotes can navigate the app and control playback. Choose **Quit PStube** from the side menu to exit. Available buttons depend on the TV.
+- **Watch clearer live broadcasts.** Live playback can select better streams than the previous 720p release. The highest live source seen in release testing was **1080p**. Higher-resolution live playback remains unconfirmed.
 
 ## What you can do
 
 - **Watch without ads:** browse and play YouTube videos without a Premium subscription.
 - **Choose clearer video:** select 1080p, 1440p (2K) or 2160p (4K) sources, with up to 60 frames per second where available. Native VP9 decoding uses the console's video-decoder service.
-- **Watch live broadcasts:** live AVC/AAC playback now works, with a separate audio/video timing fix. Live playback is limited to 720p30 and depends on the stream.
+- **Watch live broadcasts:** live AVC/AAC playback now works, with a separate audio/video timing fix. Live sources up to 1080p were observed on the test console.
 - **Find a channel's live broadcast:** active LIVE cards are placed before uploaded videos when detected, including subscription channel entries that need their true channel ID resolved.
 - **Browse from the couch:** larger rounded cards, readable details, named category rows, a sliding sidebar and smooth scrolling. Hold Up or Down to scroll faster.
 - **Keep browsing:** extra rows and videos load as you approach the end. Loaded thumbnails stay available while moving back through the current section.
@@ -37,7 +48,7 @@ ShadowMount, are still required. This is not an app for an unmodified retail PS5
 
 ## Compared with the older homebrew app
 
-| Area | Older software-decoder version | PStube Native 1.0.0 |
+| Area | Older software-decoder version | PStube v.1.1.0 |
 |---|---|---|
 | Starting | OnionHEN and websrv/Homebrew Launcher | Home-screen app through a compatible native loader |
 | Video processing | CPU software decoding | Native VP9 decoder; audio, image conversion and live AVC still use software |
@@ -48,9 +59,7 @@ ShadowMount, are still required. This is not an app for an unmodified retail PS5
 
 ## Compatibility and limits
 
-Current screen output is **1080p SDR**: higher-resolution sources are scaled to fit.
-HDR, native 4K HDMI output, AV1 playback, HDMI auto-refresh switching and a full
-chat/comments interface are not implemented. Live streams, account feeds, metadata,
+Regular videos support up to 4K output and HDR10 on compatible displays. AV1 and automatic HDMI refresh-rate switching remain unsupported. Live streams, account feeds, metadata,
 chapter marks, captions and previews depend on what YouTube supplies. Some streams
 can still fail, including during network/DNS interruptions. Browsing is bounded to
 1,000 videos and 40 rows per section. Automatic next plays the next playable item
@@ -58,16 +67,16 @@ in the loaded results and stops when no next item is available.
 
 Tested on PS5 Pro firmware 13.00. Other PS5 models, firmware and loaders need their
 own validation. The app does not install a jailbreak or modify console system files.
-Internal diagnostics retain build **V171** and `/data/pstube-native-title-v171.log`.
+Internal diagnostics retain build **V196** and `/data/pstube-native-title-v196.log`.
 
 ## Downloads
 
 - **Full ZIP:** first native installation; includes the app, public runtime, icon, title metadata and CA certificate.
-- **Update ZIP:** executable-only update for an already registered PPSA99921 native installation.
+- **Update ZIP:** executable and title metadata update for an already registered PPSA99921 native installation.
 - **Source/Relink archive:** matching source, build configuration, dependency sources and link material for developers.
 - **SHA256SUMS:** checksums to verify the downloads.
 
-Get them from [the 1.0.0 release](https://github.com/leetlamer/PStube/releases/tag/native-v1.0.0).
+Get them from [the 1.1.0 release](https://github.com/leetlamer/PStube/releases/tag/native-v1.1.0).
 Keep existing account and preferences files when updating. Follow the
 [installation guide](docs/NATIVE_INSTALL.md); do not launch the native executable as
 a websrv ELF or overwrite the old software app's `eboot.elf`.

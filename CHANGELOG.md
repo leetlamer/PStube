@@ -1,5 +1,17 @@
 # PStube Native 1.0.0 — first stable release
 
+## 1.1.0 · 6 December 2026
+
+- **Watch in 4K and HDR.** On a compatible TV, regular videos can now display at up to 4K and 60 frames per second. Turn HDR on or off in the player for supported 1440p and 4K HDR10 videos. Stats shows the source picture size and what the PS5 is sending to the TV.
+- **Pick up on another device.** When you watch a regular video while signed in, PStube saves it to your YouTube account history. You can find it later on your phone, tablet or TV. Cross-device history was confirmed in the release test.
+- **Use the controls during playback.** Opening the controls or Stats costs less time per frame, especially in 4K. Controls felt more responsive in console testing.
+- **Start, seek and change quality more reliably.** PStube buffers video and audio ahead, handles larger 4K frames and can retry temporary connection failures. Seek previews can load when you move beyond the pictures already downloaded.
+- **Read comments while watching.** Open Comments to read alongside the video, with clearer text, line wrapping and support for common emoji. Comments are read-only. The channel button shows its picture when available.
+- **Browse with fewer waits.** PStube gives nearby thumbnails priority and remembers downloaded pictures, channel icons and video details. Lists scroll more smoothly and use a more readable font.
+- **Use a compatible TV remote.** With HDMI Device Link enabled, supported remotes can navigate the app and control playback. Choose **Quit PStube** from the side menu to exit. Available buttons depend on the TV.
+- **Watch clearer live broadcasts.** Live playback can select better streams than the previous 720p release. The highest live source seen in release testing was **1080p**. Higher-resolution live playback remains unconfirmed.
+
+
 Built from the owner-approved V171 native app. OnionHEN and websrv are no longer
 needed to launch it: use the PS5 home-screen entry with a compatible jailbreak and
 native loader such as ShadowMount.

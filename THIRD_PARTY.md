@@ -50,3 +50,11 @@ copyright and project notices are retained in the reference tree and native
 third_party folder. PStube adds its own transport, ownership guards, buffering,
 controller, account and UI integration. No decrypted official app, proprietary
 console module, Sony SDK, credentials or test logs are included.
+
+### Noto Sans UI font
+
+The native UI embeds Noto Sans Regular from the referenced EVO Player source archive. See `pstube-ps5/assets/NotoSans-provenance.json` and `NotoSans-OFL.txt` for origin, hash and SIL Open Font License 1.1.
+
+The comments renderer uses the bundled DejaVu Sans font as a fallback for symbols
+and monochrome emoji. The source is the EVO Player source archive listed above.
+The font license is in `assets/DejaVu-LICENSE.txt`.
