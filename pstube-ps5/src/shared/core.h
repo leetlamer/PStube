@@ -27,7 +27,7 @@ struct Stream {
     int itag=0,width=0,height=0,fps=0,bitrate=0;
     std::string mime,url,cipher;
     bool adaptive=false,requiresSignature=false;
-    std::string audioId{},audioLanguage{},audioName{};bool audioDefault=false,autoDubbed=false;
+    std::string audioId{},audioLanguage{},audioName{};bool audioDefault=false,autoDubbed=false;bool bt2020Pq=false;int liveSegmentSeconds=0;
 };
 struct PlayerInfo {
     std::string status,reason,title,videoId,hls,dash,sabr;
@@ -42,6 +42,7 @@ PlaybackChoice chooseStream(const PlayerInfo& info,DecoderCaps caps,int outputHe
 struct Request { std::string url,body,userAgent,clientName,clientVersion;std::string visitorData{},clientNumber{};std::string contentType="application/json",authorization{};bool httpGet=false;std::string accept="application/json"; };
 Request searchRequest(const std::string& query,const std::string& client,const std::string& version);
 constexpr unsigned AnonymousProfiles=3;
+constexpr unsigned WebSafariProfile=3,IosLiveProfile=4;
 const char* anonymousProfileName(unsigned index);
 Request anonymousPlayerRequest(const std::string& videoId,unsigned index,const std::string& visitorData);
 Request playerRequest(const std::string& videoId,const std::string& client,const std::string& version);

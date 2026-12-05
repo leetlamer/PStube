@@ -18,6 +18,7 @@ public:
     Canvas();~Canvas();
     bool loadFont(const char* path);
     bool loadFontMemory(const unsigned char* bytes,size_t count);
+    bool loadSymbolFont(const unsigned char* bytes);
     void surface(cube::Surface value) {surface_=value;clip_={0,0,value.width,value.height};}
     void origin(int x,int y=0) {originX_=x;originY_=y;}
     void clip(Rect value) {clip_=value;}
@@ -26,6 +27,8 @@ public:
     void roundedImage(const Image& value,Rect view,int radius,uint32_t outside);
     void rect(int x,int y,int width,int height,uint32_t color);
     void centeredBoldText(const std::string& value,Rect box,int size,uint32_t color);
+    void releaseTextCaches();
+    void warmText(const std::string& value,int size);
     void text(const std::string& value,int x,int y,int size,uint32_t color,int width=1800,int lines=1);
     void image(const Image& value,Rect view);
     unsigned loadIcons();
@@ -39,8 +42,8 @@ private:
     struct Impl;Impl* impl_;
     int originX_=0,originY_=0;cube::Surface surface_{};Rect clip_{0,0,8192,8192};
 };
-enum Menu {Home=0,Search,Subscriptions,Channels,AccountHistory,Playlists,Liked,Music,Gaming,Live,News,Shorts,Favorites,LocalHistory,Settings};
-constexpr int MenuCount=15;
+enum Menu {Home=0,Search,Subscriptions,Channels,AccountHistory,Playlists,Liked,Music,Gaming,Live,News,Shorts,Favorites,LocalHistory,Settings,Quit};
+constexpr int MenuCount=16;
 const char* menuLabel(int index);
 struct BrowseView {
     bool contentHidden=false;

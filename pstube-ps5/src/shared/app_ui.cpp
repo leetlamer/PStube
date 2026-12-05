@@ -9,8 +9,8 @@
 #include <time.h>
 #ifdef PSTUBE_TEST_GLYPH_ALLOCATION_FAILURE
 extern void* pstubeUiGlyphMalloc(size_t);
-#define STBTT_free(bytes,user) free(bytes)
-#define STBTT_malloc(bytes,user) pstubeUiGlyphMalloc(bytes)
+#define STBTT_free(bytes,user) ((void)(user),free(bytes))
+#define STBTT_malloc(bytes,user) ((void)(user),pstubeUiGlyphMalloc(bytes))
 #endif
 #define STB_TRUETYPE_IMPLEMENTATION
 #include <stb/stb_truetype.h>
@@ -39,19 +39,23 @@ unsigned codepoint(const std::string& text,size_t& p) {
 std::string timeText(uint64_t ms) {char b[32];snprintf(b,sizeof(b),"%u:%02u",(unsigned)(ms/60000),(unsigned)(ms/1000%60));return b;}
 }
 struct Canvas::Impl {
-    stbtt_fontinfo font{};std::vector<uint8_t> bytes;std::map<uint64_t,Glyph> glyphs;bool loaded=false;
+    stbtt_fontinfo font{},symbols{};bool symbolsLoaded=false;std::vector<uint8_t> bytes;std::map<uint64_t,Glyph> glyphs;bool loaded=false;
     struct TextRun {std::vector<unsigned> codepoints;std::vector<int> positions;int total=0;};std::map<std::pair<std::string,int>,TextRun> marqueeRuns;
     Image qrLayer;std::string qrUrl;std::map<std::string,Image> icons;
     Image playerTop,playerBottom;std::vector<std::string> playerKey;
     Image debugLayer;std::vector<std::string> debugLines;bool debugValid=false;
     Glyph& glyph(unsigned cp,int size) {
-        if(!stbtt_FindGlyphIndex(&font,(int)cp)) cp='?';
+        auto* face=&font;
+        if(!stbtt_FindGlyphIndex(face,int(cp))){
+            if(symbolsLoaded && stbtt_FindGlyphIndex(&symbols,int(cp)))face=&symbols;
+            else cp='?';
+        }
         const uint64_t key=((uint64_t)size<<32)|cp;
         auto found=glyphs.find(key);if(found!=glyphs.end()) return found->second;
         if(glyphs.size()>=2048) glyphs.clear();
-        Glyph value;const float scale=stbtt_ScaleForPixelHeight(&font,(float)size);int advance=0,bearing=0;
-        stbtt_GetCodepointHMetrics(&font,(int)cp,&advance,&bearing);value.advance=std::max(1,(int)(advance*scale+0.5f));
-        auto* bitmap=stbtt_GetCodepointBitmap(&font,scale,scale,(int)cp,&value.width,&value.height,&value.left,&value.top);
+        Glyph value;const float scale=stbtt_ScaleForPixelHeight(face,(float)size);int advance=0,bearing=0;
+        stbtt_GetCodepointHMetrics(face,(int)cp,&advance,&bearing);value.advance=std::max(1,(int)(advance*scale+0.5f));
+        auto* bitmap=stbtt_GetCodepointBitmap(face,scale,scale,(int)cp,&value.width,&value.height,&value.left,&value.top);
         if(bitmap && value.width>0 && value.height>0) value.alpha.assign(bitmap,bitmap+(size_t)value.width*value.height);
         if(value.alpha.size()!=size_t(value.width)*value.height){value.width=value.height=0;value.alpha.clear();}
         stbtt_FreeBitmap(bitmap,nullptr);return glyphs.emplace(key,std::move(value)).first->second;
@@ -59,6 +63,11 @@ struct Canvas::Impl {
 };
 Canvas::Canvas():impl_(new Impl) {}
 Canvas::~Canvas() {delete impl_;}
+bool Canvas::loadSymbolFont(const unsigned char* bytes){
+    impl_->symbolsLoaded=bytes && stbtt_InitFont(&impl_->symbols,bytes,0);
+    return impl_->symbolsLoaded;
+}
+void Canvas::releaseTextCaches(){impl_->glyphs.clear();impl_->marqueeRuns.clear();}
 bool Canvas::loadFont(const char* path) {
     impl_->debugValid=false;impl_->playerKey.clear();impl_->glyphs.clear();impl_->marqueeRuns.clear();
     FILE* f=fopen(path,"rb");if(!f) return false;char bytes[4096];size_t count;impl_->bytes.clear();
@@ -97,11 +106,12 @@ void Canvas::centeredBoldText(const std::string& value,Rect box,int size,uint32_
     int x=box.x+(box.w-width-1)/2,y=box.y+(box.h-(bottom-top))/2-top;
     text(value,x,y,size,color,width+2);text(value,x+1,y,size,color,width+2);
 }
+void Canvas::warmText(const std::string& value,int size){if(!impl_->loaded || size<8 || size>80)return;for(size_t p=0;p<value.size();)impl_->glyph(codepoint(value,p),size);}
 void Canvas::text(const std::string& value,int x,int y,int size,uint32_t color,int width,int lines) {
     if(!impl_->loaded || size<8 || size>80 || lines<1) return;
     x+=originX_;y+=originY_;const int start=x,right=x+width;int line=0;
     for(size_t p=0;p<value.size();) {
-        const auto cp=codepoint(value,p);auto& glyph=impl_->glyph(cp,size);
+        const auto cp=codepoint(value,p);if(cp==0xfe0e || cp==0xfe0f)continue;auto& glyph=impl_->glyph(cp,size);
         if(cp=='\n' || x+glyph.advance>right) {if(++line>=lines) break;x=start;y+=size+7;if(cp=='\n') continue;}
         const int top=y+size+glyph.top;
         for(int row=0;row<glyph.height;++row) for(int col=0;col<glyph.width;++col) {
@@ -195,7 +205,7 @@ void Canvas::accountQr(const std::string& url,int x,int y,int scale) {
     if(impl_->qrLayer.width) image(impl_->qrLayer,{x,y,impl_->qrLayer.width*scale,impl_->qrLayer.height*scale});
 }
 const char* menuLabel(int index) {
-    static const char* labels[]={"Home","Search","Subscriptions","Channels","Your history","Playlists","Liked videos","Music","Gaming","Live videos","News","Shorts","Favorites","Local history","Settings"};return index>=0 && index<MenuCount?labels[index]:"Home";
+    static const char* labels[]={"Home","Search","Subscriptions","Channels","Your history","Playlists","Liked videos","Music","Gaming","Live videos","News","Shorts","Favorites","Local history","Settings","Quit PStube"};return index>=0 && index<MenuCount?labels[index]:"Home";
 }
 void drawBrowse(Canvas& c,const BrowseView& v) {
     c.origin(0);c.clip({0,0,1920,1080});c.rect(0,0,1920,1080,background);
@@ -205,7 +215,7 @@ void drawBrowse(Canvas& c,const BrowseView& v) {
     if(v.linked && v.accountImage) {const int size=std::max(32,std::min(88,v.accountImageSize));if(v.accountImageRound){c.roundedRect({38,37,size+4,size+4},(size+4)/2,0xff26699a);c.roundedImage(*v.accountImage,{40,39,size,size},size/2,v.sidebar && v.menu==-1?red:0xff202020);}else c.image(*v.accountImage,{40,39,size,size});}else {if(v.accountImageRound){const int size=std::max(32,std::min(88,v.accountImageSize));c.roundedRect({38,37,size+4,size+4},(size+4)/2,0xff26699a);c.roundedRect({40,39,size,size},size/2,0xff265779);c.text("G",40+size/4,39+size/6,size/2,white,size);}else {c.rect(40,39,88,88,0xff265779);c.text("G",62,57,43,white,60);}}
     c.text(v.linked?(v.accountName.empty()?"Account":v.accountName):(v.guestOnly?"Guest":"login"),140,45,22,white,126,2);
     if(v.linked) c.text("Accounts",140,102,17,muted,125);c.text("PStube",48,151,32,white,220);
-    const char* menuIcons[]={"icon_home","action_search","icon_subscriptions","icon_channels","icon_history","icon_playlist","lb_ic_thumb_up","icon_music","icon_gaming","icon_live","icon_news","icon_shorts","icon_playlist","icon_history","icon_settings"};
+    const char* menuIcons[]={"icon_home","action_search","icon_subscriptions","icon_channels","icon_history","icon_playlist","lb_ic_thumb_up","icon_music","icon_gaming","icon_live","icon_news","icon_shorts","icon_playlist","icon_history","icon_settings","action_screen_off"};
     for(int slot=0;slot<(v.menuItems.empty()?MenuCount:(int)v.menuItems.size());++slot) {int i=v.menuItems.empty()?slot:v.menuItems[slot];if(i<0 || i>=MenuCount)continue;int y=209+slot*46;if(v.menu==i) {c.rect(30,y-5,246,43,v.sidebar?0xffeeeeee:0xff343434);c.rect(30,y-5,5,43,red);}c.icon(menuIcons[i],{47,y+8,26,26},v.menu==i && v.sidebar?0xff161616:white);c.text(menuLabel(i),84,y+4,24,v.menu==i && v.sidebar?0xff161616:(v.menu==i?white:muted),187);}
     c.text(v.buildLabel.empty()?"PStube PS5 · Beta 0.20":v.buildLabel,48,970,19,muted,225);c.text("OPTIONS  Exit",48,1006,19,muted,225);
     if(v.contentHidden){c.origin(0);return;}

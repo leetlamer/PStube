@@ -246,7 +246,12 @@ PlayerInfo playerInfo(const Json& response) {
             if(const auto* list=data->get(key)) for(const auto& item:list->children) {
                 Stream stream;
                 stream.itag=item.integer("itag");stream.width=item.integer("width");stream.height=item.integer("height");
-                stream.fps=item.integer("fps",30);stream.bitrate=item.integer("bitrate");stream.mime=item.string("mimeType");
+                stream.liveSegmentSeconds=item.integer("targetDurationSec");stream.fps=item.integer("fps",30);stream.bitrate=item.integer("bitrate");stream.mime=item.string("mimeType");
+                if(auto* color=item.get("colorInfo")){
+                    stream.bt2020Pq=color->string("primaries")=="COLOR_PRIMARIES_BT2020"
+                        && color->string("transferCharacteristics")=="COLOR_TRANSFER_CHARACTERISTICS_SMPTEST2084"
+                        && color->string("matrixCoefficients")=="COLOR_MATRIX_COEFFICIENTS_BT2020_NCL";
+                }
                 stream.url=item.string("url");stream.cipher=item.string("signatureCipher");
                 if(stream.cipher.empty()) stream.cipher=item.string("cipher");
                 if(const auto* track=item.get("audioTrack")) {
@@ -296,12 +301,16 @@ const AnonymousProfile anonymousProfiles[]={
     {"VISIONOS","VISIONOS","1.02","101",
      "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15","RealityDevice17,1","26.5.23O471"},
     {"TV_DOWNGRADED","TVHTML5","5.20260901","7",
-     "Mozilla/5.0 (DirectFB; Linux x86_64) Cobalt/4.13031-qa (unlike Gecko) Starboard/1","",""}
+     "Mozilla/5.0 (DirectFB; Linux x86_64) Cobalt/4.13031-qa (unlike Gecko) Starboard/1","",""},
+    {"WEB_SAFARI","WEB","2.20260907.06.00","1",
+     "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15","",""},
+    {"IOS","IOS","21.26.4","5",
+     "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)","iPhone16,2","18.3.2.22D82"}
 };
 }
-const char* anonymousProfileName(unsigned index) {return index<AnonymousProfiles?anonymousProfiles[index].tag:"INVALID";}
+const char* anonymousProfileName(unsigned index) {return index<=IosLiveProfile?anonymousProfiles[index].tag:"INVALID";}
 Request anonymousPlayerRequest(const std::string& id,unsigned index,const std::string& visitor) {
-    if(index>=AnonymousProfiles) return {};
+    if(index>IosLiveProfile) return {};
     const auto& p=anonymousProfiles[index];
     Request out=playerRequest(id,p.name,p.version);
     out.userAgent=p.agent;out.clientNumber=p.number;
@@ -310,6 +319,7 @@ Request anonymousPlayerRequest(const std::string& id,unsigned index,const std::s
     out.body="{\"context\":{\"client\":{\"clientName\":"+quoteJson(p.name)+",\"clientVersion\":"+quoteJson(p.version)+
         ",\"clientScreen\":\"WATCH\",\"userAgent\":"+quoteJson(p.agent)+",\"hl\":\"en\",\"gl\":\"US\",\"acceptLanguage\":\"en-US\",\"acceptRegion\":\"US\",\"utcOffsetMinutes\":0";
     if(*p.model) out.body+=",\"deviceModel\":"+quoteJson(p.model)+",\"osVersion\":"+quoteJson(p.os);
+    if(index==IosLiveProfile)out.body+=",\"deviceMake\":\"Apple\",\"osName\":\"iPhone\"";
     if(!out.visitorData.empty()) out.body+=",\"visitorData\":"+quoteJson(out.visitorData);
     out.body+="}},\"videoId\":"+quoteJson(id)+"}";
     return out;

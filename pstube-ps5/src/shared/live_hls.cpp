@@ -32,11 +32,13 @@ std::string attr(const std::string& line,const std::string& key) {
     }
     return {};
 }
-bool avcAac(const std::string& s) {
+bool avcAac(const std::string& s,bool highResolution) {
     bool avc=false,aac=false;unsigned count=0;size_t at=0;
     while(at<s.size()) {const auto end=s.find(',',at);auto token=s.substr(at,end==std::string::npos?end:end-at);const auto first=token.find_first_not_of(' '),last=token.find_last_not_of(' ');if(first==std::string::npos) return false;token=token.substr(first,last-first+1);
-        if(token.size()==11 && token.compare(0,5,"avc1.")==0 && token.find_first_not_of("0123456789abcdefABCDEF",5)==std::string::npos && !avc && (token.substr(5,2)=="42" || token.substr(5,2)=="4d" || token.substr(5,2)=="4D" || token.substr(5,2)=="64") && strtoul(token.substr(9,2).c_str(),nullptr,16)<=42) avc=true;
-        else if(token=="mp4a.40.2" && !aac) aac=true;else return false;
+        if(token.size()==11 && token.compare(0,5,"avc1.")==0 && token.find_first_not_of("0123456789abcdefABCDEF",5)==std::string::npos && !avc && (token.substr(5,2)=="42" || token.substr(5,2)=="4d" || token.substr(5,2)=="4D" || token.substr(5,2)=="64") && strtoul(token.substr(9,2).c_str(),nullptr,16)<=(highResolution?52u:42u)) avc=true;
+        else if(highResolution && !avc && (token=="vp9" || token.compare(0,8,"vp09.00.")==0))avc=true;
+        else if(highResolution && !avc && (token.rfind("hvc1.1.",0)==0 || token.rfind("hev1.1.",0)==0 || token.rfind("hvc1.2.",0)==0 || token.rfind("hev1.2.",0)==0))avc=true;
+        else if((token=="mp4a.40.2" || (highResolution && token=="mp4a.40.5")) && !aac) aac=true;else return false;
         ++count;if(end==std::string::npos) break;at=end+1;
     }
     return count==2 && avc && aac;
@@ -49,10 +51,10 @@ bool lines(const std::string& data,std::vector<std::string>& out,size_t limit=51
     return !out.empty() && out[0]=="#EXTM3U";
 }
 }
-bool selectLiveHls(const std::string& master,const std::string& base,unsigned height,unsigned fps,LiveHlsVariant& out,std::string& error,LiveHlsDiagnostics* diagnostics,const std::string& language) {
+bool selectLiveHls(const std::string& master,const std::string& base,unsigned height,unsigned fps,LiveHlsVariant& out,std::string& error,LiveHlsDiagnostics* diagnostics,const std::string& language,bool highResolutionAvc) {
     out={};error.clear();LiveHlsDiagnostics local;auto& stats=diagnostics?*diagnostics:local;stats={};
     std::vector<std::string> list;if(!url(base) || !lines(master,list)) {error="Invalid live HLS master playlist";return false;}
-    height=std::min(height,1080u);fps=std::min(fps,60u);std::string pending;
+    height=std::min(height,2160u);fps=std::min(fps,60u);std::string pending;
     for(const auto& line:list) {
         if(line.compare(0,19,"#EXT-X-SESSION-KEY:")==0) {error="Encrypted live HLS is not supported";return false;}
         if(line.compare(0,18,"#EXT-X-STREAM-INF:")==0) {pending=line.substr(18);continue;}
@@ -62,9 +64,9 @@ bool selectLiveHls(const std::string& master,const std::string& base,unsigned he
         const auto split=resolution.find('x');const unsigned w=split==std::string::npos?0:number(resolution.substr(0,split)),h=split==std::string::npos?0:number(resolution.substr(split+1));
         const auto rate=attr(attributes,"FRAME-RATE");char* rateEnd=nullptr;const double f=rate.empty()?0:strtod(rate.c_str(),&rateEnd);
         std::string reason,audioUrl;int bestAudio=-1;const auto bandwidth=number(attr(attributes,"BANDWIDTH"));
-        if(!avcAac(codecs)) {++stats.codec;reason="codec/profile/level";}
+        if(!avcAac(codecs,highResolutionAvc)) {++stats.codec;reason="codec/profile/level";}
         else if(!attr(attributes,"VIDEO-RANGE").empty() && attr(attributes,"VIDEO-RANGE")!="SDR") {++stats.range;reason="HDR";}
-        else if(!w || w>1920 || !h || h>height) {++stats.resolution;reason="resolution";}
+        else if(!w || w>3840 || !h || h>2160 || std::min(w,h)>height) {++stats.resolution;reason="resolution";}
         else if(!isfinite(f) || f<0 || f>fps || (!rate.empty() && (!rateEnd || *rateEnd))) {++stats.fps;reason="fps";}
         if(reason.empty() && !group.empty()) {
             for(const auto& entry:list) if(entry.compare(0,13,"#EXT-X-MEDIA:")==0) {
@@ -87,8 +89,8 @@ bool selectLiveHls(const std::string& master,const std::string& base,unsigned he
             stats.details.push_back("codec="+(safe?codecs:std::string("invalid-or-oversized"))+" size="+std::to_string(w)+"x"+std::to_string(h)+" fps="+(isfinite(f) && f>=0 && f<1000?std::to_string(f):std::string("invalid"))+" audio_group="+(group.empty()?"0":"1")+" result="+(reason.empty()?"accepted":reason));
         }
         if(!reason.empty()) continue;++stats.accepted;
-        if(out.url.empty() || h>out.height || (h==out.height && f>out.fps)) {
-            out={};out.url=target;out.audioUrl=audioUrl;out.width=w;out.height=h;out.fps=(unsigned)ceil(f);
+        if(out.url.empty() || std::min(w,h)>std::min(out.width,out.height) || (std::min(w,h)==std::min(out.width,out.height) && f>out.fps)) {
+            out={};out.hevc=codecs.find("hvc1.")!=std::string::npos || codecs.find("hev1.")!=std::string::npos;out.vp9=codecs.find("vp9")!=std::string::npos || codecs.find("vp09")!=std::string::npos;out.url=target;out.audioUrl=audioUrl;out.width=w;out.height=h;out.fps=(unsigned)ceil(f);
             if(!audioUrl.empty()) {
                 // A small local master preserves the relationship between the
                 // selected video and external audio. Signed URLs are unchanged.
