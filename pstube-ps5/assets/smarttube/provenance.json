@@ -183,6 +183,13 @@
       "sha256": "15044706288fd19dc54ffa52b2b49e7e082cf1693887cd607021d182a7ed73aa",
       "license": "Apache-2.0",
       "revision": "master archive observed head 674aca9 (2026-12-03)"
+    },
+    {
+      "file": "action_info.png",
+      "source": "common/src/main/res/drawable-nodpi/action_info.png",
+      "sha256": "12fb980f74823050bdb3be4d52ca715e92a5addb94c6901c970f5f21e2f72dad",
+      "license": "MIT",
+      "revision": "master archive observed head 674aca9 (2026-12-03)"
     }
   ],
   "archive_manifest": "reference/SmartTube-review-20261203/download.json"
