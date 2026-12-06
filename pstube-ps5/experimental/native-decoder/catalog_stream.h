@@ -12,6 +12,9 @@ class CatalogStream {
     std::string object;size_t milestone=1024u*1024;
     static const char* renderer(const char* s){for(const char* key:{"continuationItemRenderer","nextContinuationData","reloadContinuationData","shortsLockupViewModel","reelItemRenderer","videoRenderer","channelVideoPlayerRenderer","playlistVideoRenderer","gridVideoRenderer","compactVideoRenderer","videoWithContextRenderer","tileRenderer","lockupViewModel","channelRenderer","gridChannelRenderer","playlistRenderer","gridPlaylistRenderer"})if(!strcmp(key,s))return key;return nullptr;}
     static bool validId(const std::string& id){if(id.size()!=11)return false;for(char c:id)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'))return false;return true;}
+    using ChannelSink=void (*)(void*,smarttube::Video&&);
+    ChannelSink channelSink=nullptr;
+    void* channelContext=nullptr;
     unsigned catalogKind=0;size_t itemLimit=24;bool shelfMode=false,newShelf=false;std::string pendingTitle;size_t currentShelf=SIZE_MAX;
     void completed(){++objects;if(discard){++oversizedObjects;return;}
         smarttube::Json json;std::string error;bool ok=smarttube::parseJson(object,json,error);if(!ok){++parseFailures;return;}
@@ -22,17 +25,25 @@ class CatalogStream {
             if(title.empty() && header){auto* avatar=header->get("avatarLockup");avatar=avatar?avatar->get("avatarLockupRenderer"):nullptr;title=avatar?smarttube::nodeText(avatar->get("title")):std::string();}
             if(!title.empty() && title.size()<256){pendingTitle=title;if(currentShelf<shelves.size())shelves[currentShelf].title=title;if(log)log("catalog_shelf_title bytes=%zu after_items=%d",title.size(),currentShelf<shelves.size());}return;}
 
-        auto found=catalogKind==1?smarttube::channelCatalog(json):catalogKind==2?smarttube::playlistCatalog(json):smarttube::catalog(json);for(auto& video:found){if(videos.size()>=itemLimit)break;if(catalogKind?video.browseId.empty():!validId(video.id))continue;bool duplicate=false;for(const auto& prior:videos)if(prior.id==video.id)duplicate=true;
+        auto found=catalogKind==1?smarttube::channelCatalog(json):catalogKind==2?smarttube::playlistCatalog(json):smarttube::catalog(json);for(auto& video:found){if(channelSink){
+                if(!video.browseId.empty())channelSink(channelContext,std::move(video));
+                continue;
+            }
+            if(videos.size()>=itemLimit)break;if(catalogKind?video.browseId.empty():!validId(video.id))continue;bool duplicate=false;for(const auto& prior:videos)if(prior.id==video.id)duplicate=true;
             if(!duplicate){video.title.resize(video.title.size()>256?256:video.title.size());video.channel.resize(video.channel.size()>128?128:video.channel.size());if(!catalogKind && video.thumbnail.find(".jpg")==std::string::npos)video.thumbnail.clear();if(shelfMode){if(newShelf || shelves.empty()){if(shelves.size()>=40)return;shelves.push_back({pendingTitle.empty()?"Featured videos":pendingTitle,videos.size(),0,0});currentShelf=shelves.size()-1;newShelf=false;}++shelves.back().count;}videos.push_back(std::move(video));}}
-        if(log)log("catalog_stream_object type=%s bytes=%zu results=%u",active,object.size(),static_cast<unsigned>(videos.size()));
+        if(log && !channelSink)log("catalog_stream_object type=%s bytes=%zu results=%u",active,object.size(),static_cast<unsigned>(videos.size()));
     }
 public:
     static constexpr size_t ObjectLimit=64u*1024,WireLimit=8u*1024*1024;
     size_t received=0,maxRetained=0;unsigned objects=0,oversizedObjects=0,parseFailures=0;bool exceeded=false;
     std::string continuation;std::vector<smarttube::Video> videos;std::vector<smarttube::Shelf> shelves;
     explicit CatalogStream(void (*logger)(const char*,...),size_t limit=24,bool rows=false,unsigned kind=0):log(logger),catalogKind(kind),itemLimit(std::max(size_t(1),std::min(size_t(1000),limit))),shelfMode(rows){}
+    // Channel rows go straight to the directory. The object and wire bounds
+    // still apply, while the display-card limit is irrelevant to this feed.
+    void streamChannels(ChannelSink sink,void* context){channelSink=sink;channelContext=context;}
+    static constexpr size_t DirectoryWireLimit=16u*1024*1024;
     bool finish()const{return !exceeded && !capturing && !quoted;}
-    size_t append(const char* bytes,size_t count){if(count>WireLimit-received){exceeded=true;return 0;}received+=count;
+    size_t append(const char* bytes,size_t count){if(count>(channelSink?DirectoryWireLimit:WireLimit)-received){exceeded=true;return 0;}received+=count;
         for(size_t i=0;i<count;++i){char c=bytes[i];
             if(capturing){if(!discard){if(object.size()>=ObjectLimit)discard=true;else {object.push_back(c);if(object.size()>maxRetained)maxRetained=object.size();}}
                 if(quoted){if(escaped)escaped=false;else if(c=='\\')escaped=true;else if(c=='"'){quoted=false;if(scalar){completed();capturing=false;scalar=false;object.clear();pending=nullptr;expect=0;}}}

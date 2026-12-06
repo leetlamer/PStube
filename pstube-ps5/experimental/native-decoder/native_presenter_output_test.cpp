@@ -69,7 +69,14 @@ int main(){
             assert(scan[PS5_TilePixel(2*x+1,2*y+1,3840)]==expected);
         }
     };
-    check(true,false);std::fill(input.begin(),input.begin()+32,720);check(true,false);
+    presenter.setPlayerTime(10000000);
+    NativeBufferedVideoUs.store(30000000);
+    check(true,false);
+    assert(ui[873*1920+70]==nativeUiPixel(0xffe53935));
+    assert(ui[873*1920+120]==nativeUiPixel(NativeBufferColor));
+    assert(ui[873*1920+260]!=nativeUiPixel(NativeBufferColor));
+    NativeBufferedVideoUs.store(-1);
+    std::fill(input.begin(),input.begin()+32,720);check(true,false);
     NativeSidePanel=2;check(true,true);ticks+=10000000;check(false,true);NativeSidePanel=0;check(false,false);
     before=marker;assert(presenter.notifyPlayerState(true) && marker>before);
     assert(presenter.beginBetaUi(canvas));puts("PASS: HDR controller updates use next video flip, cached bands and panels match UI through show/hide, paused controls flip immediately");

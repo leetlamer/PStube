@@ -7,7 +7,7 @@ def versioned_title(template, version):
     metadata = copy.deepcopy(template)
     for language, entry in metadata["localizedParameters"].items():
         if isinstance(entry, dict):
-            display_version = "1.1.0" if version == 196 else str(version)
+            display_version = {196: "1.1.0", 200: "1.2.0"}.get(version, str(version))
             entry["titleName"] = f"PStube v.{display_version}"
     metadata["contentVersion"] = f"01.{version:03d}.001"
     return metadata

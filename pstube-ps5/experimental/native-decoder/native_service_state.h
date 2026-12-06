@@ -1,4 +1,5 @@
 #pragma once
+#include "native_buffer_policy.h"
 #include "native_comments.h"
 #include "../../src/content_services.h"
 #include <map>

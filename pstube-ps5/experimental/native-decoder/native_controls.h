@@ -1,10 +1,16 @@
 #pragma once
 #include "seek_cursor.h"
+#include "native_video_navigation.h"
+#include "native_buffer_policy.h"
 #include "native_remote_input.h"
 #include "native_transport_layout.h"
 namespace pstube_native {
 class NativeControls {
     NativeRemoteInput remote;
+    VideoNavigationAction (*videoNavigation)(void*,bool,bool)=nullptr;
+    bool restorePreviousFocus=false;
+    uint64_t previousAgainUntil=0;
+    uint64_t nextBufferRefresh=0;int64_t lastBufferRefreshPts=-1;
     int handle=-1;Log log;uint64_t (*clockUs)();uint32_t previous=0;
     void* uiContext=nullptr;bool (*uiNotify)(void*,bool)=nullptr;
     void* dialogContext=nullptr;int (*seekDialog)(void*,bool,bool)=nullptr;int (*optionsDialog)(void*,bool)=nullptr;
@@ -27,7 +33,7 @@ class NativeControls {
         if(action==5){if(!togglePause(audio,pictures)){failed=true;return -1;}return 0;}
         if(!action){if(!audio.requestPause(paused) || !notifyUi()){failed=true;return -1;}return 0;}
         if(action==1){++stops;if(paused)++pausedStops;}
-        if(action==2 || action==3){if(action==2)++forwardSeeks;else ++backwardSeeks;if(paused)++pausedSeeks;if(fast)++triggerSeeks;}
+        if(action==2 || action==3){previousAgainUntil=0;if(action==2)++forwardSeeks;else ++backwardSeeks;if(paused)++pausedSeeks;if(fast)++triggerSeeks;}
         if(action==4)++qualityChanges;
         log("controller_dialog_result action=%d paused=%d target_us=%lld",action,paused,(long long)NativeSeekDestination);return action;
     }
@@ -35,9 +41,13 @@ public:
     unsigned forwardSeeks=0,backwardSeeks=0,pausedSeeks=0,qualityChanges=0,triggerSeeks=0;
     unsigned pauses=0,resumes=0,stops=0,pausedStops=0;bool failed=false;
     void setUi(bool (*notify)(void*,bool),void* context){uiNotify=notify;uiContext=context;}
+    void setVideoNavigation(VideoNavigationAction (*action)(void*,bool,bool)){
+        videoNavigation=action;
+        restorePreviousFocus=false;previousAgainUntil=0;
+    }
     void setAutomatic(int (*action)(void*)){automaticControl=action;}
     void setTransport(bool (*render)(void*,int)){transportUi=render;transportOpen=false;}
-    void setDialogs(int (*seek)(void*,bool,bool),int (*options)(void*,bool),void* context){seekDialog=seek;optionsDialog=options;dialogContext=context;if(!context){transportUi=nullptr;automaticControl=nullptr;transportOpen=false;}}
+    void setDialogs(int (*seek)(void*,bool,bool),int (*options)(void*,bool),void* context){seekDialog=seek;optionsDialog=options;dialogContext=context;if(!context){setVideoNavigation(nullptr);transportUi=nullptr;automaticControl=nullptr;transportOpen=false;}}
     bool readState(uint32_t& buttons){PS5_PadData state{};int rc=handle>=0?scePadReadState(handle,&state):-1;buttons=remote.read(log);if(rc>=0 && state.connected)buttons|=state.buttons;else if(!remote.connected){failed=true;log("input_unavailable pad_rc=0x%08x remote_connected=0",unsigned(rc));return false;}return true;}
     bool readMenu(uint32_t& buttons){return readState(buttons);}
     void enableSeeking(){seekingEnabled=true;}
@@ -64,7 +74,15 @@ public:
             else if(pressed&PS5_PAD_BUTTON_UP && NativePanelScroll)--NativePanelScroll;if(NativeSidePanel!=3 && pressed&PS5_PAD_BUTTON_DOWN)NativePanelScroll=std::min(100u,NativePanelScroll+1);if(pressed && transportUi && !transportUi(dialogContext,transportOpen?int(transportFocus):-1)){failed=true;return -1;}pressed&=~(PS5_PAD_BUTTON_UP|PS5_PAD_BUTTON_DOWN|PS5_PAD_BUTTON_RIGHT|PS5_PAD_BUTTON_SQUARE|PS5_PAD_BUTTON_CROSS);}}
 #endif
         if(transportUi){
-            bool changed=false,wasOpen=transportOpen;
+            bool changed=false;
+            if(restorePreviousFocus && pictures){
+                restorePreviousFocus=false;
+                // Begin the second-press window when playback actually resumes.
+                previousAgainUntil=clockUs()+10000000;
+                transportFocus=0;transportOpen=true;transportUntil=clockUs()+5000000;
+                changed=true;
+            }
+            bool wasOpen=transportOpen;
             if(transportOpen && clockUs()>transportUntil){transportOpen=false;changed=true;}
             if(pressed&PS5_PAD_BUTTON_SQUARE || (!transportOpen && (pressed&PS5_PAD_BUTTON_DOWN))){transportOpen=true;transportUntil=clockUs()+5000000;changed=true;}
             if(transportOpen){
@@ -83,13 +101,18 @@ public:
                         else{NativeHdrEnabled=!NativeHdrEnabled;NativeHdrChanged=true;return 4;}
                     }
                     else if(transportFocus==13){NativeEndMode=(NativeEndMode+1)%3;log("native_end_mode selected=%u",NativeEndMode);changed=true;}
+                    else if(transportFocus==0 || transportFocus==2){
+                        const auto action=videoNavigation?videoNavigation(dialogContext,transportFocus==0,previousAgainUntil && clockUs()<=previousAgainUntil):VideoNavigationAction::Unavailable;
+                        if(action==VideoNavigationAction::Restart){restorePreviousFocus=true;return 3;}
+                        if(action==VideoNavigationAction::ChangeVideo)return 1;
+                        changed=true;
+                    }
                     else if(transportFocus==1){if(!togglePause(audio,pictures)){failed=true;return -1;}changed=true;}
                     else{if(transportFocus>=5 && NativeQueuePlaybackAction && (transportFocus==5 || transportFocus==6 || transportFocus==8 || transportFocus==10)){NativeQueuePlaybackAction(NativeAsyncContext,transportFocus);transportUntil=clockUs()+5000000;if(!transportUi(dialogContext,int(transportFocus))){failed=true;return -1;}if(paused)continue;return 0;}
                         transportOpen=false;if(!transportUi(dialogContext,-1)){failed=true;return -1;}
                         if(transportFocus>=5){NativeFeatureDestination=transportFocus;return 6;}
                         if(transportFocus==4){++stops;if(paused)++pausedStops;return 1;}
-                        if(NativeLiveMode && transportFocus<3){NativeFeatureStatus="Live broadcast: seeking is unavailable";return 0;}
-                        int action=runDialog(audio,pictures,transportFocus!=3,transportFocus==2,false);if(action || failed)return action;if(paused)continue;return 0;}
+                        int action=runDialog(audio,pictures,false,false,false);if(action || failed)return action;if(paused)continue;return 0;}
                 }
             }
             if(changed)log("controller_transport_focus focus=%u open=%d",transportFocus,transportOpen);
@@ -105,6 +128,14 @@ public:
         if(seekingEnabled && (pressed&PS5_PAD_BUTTON_TRIANGLE)){++qualityChanges;return 4;}
         if(pressed&PS5_PAD_BUTTON_CROSS){if(!togglePause(audio,pictures)){failed=true;return -1;}if(transportUi){transportOpen=true;transportFocus=1;transportUntil=clockUs()+5000000;if(!transportUi(dialogContext,1)){failed=true;return -1;}}}
         if(!paused){if(automaticControl){int action=automaticControl(dialogContext);if(action){if(action!=2 || NativeSeekDestination<0){failed=true;return -1;}return action;}}return 0;}
+        if(transportOpen && transportUi && clockUs()>=nextBufferRefresh){
+            nextBufferRefresh=clockUs()+250000;
+            int64_t buffered=NativeBufferedVideoUs.load(std::memory_order_relaxed);
+            if(buffered!=lastBufferRefreshPts){
+                lastBufferRefreshPts=buffered;
+                if(!transportUi(dialogContext,int(transportFocus))){failed=true;return -1;}
+            }
+        }
         uint64_t accepted=0;bool ack=audio.pauseStatus(accepted);
         if(ack && !sawAck){heldFrames=accepted;sawAck=true;log("controller_pause_ack accepted_frames=%llu",(unsigned long long)accepted);}
         if((sawAck && (!ack || accepted!=heldFrames)) || audio.unhealthy() || (!sawAck && clockUs()-pauseBegin>1000000)){failed=true;log("controller_pause_guard_failed=1");return -1;}

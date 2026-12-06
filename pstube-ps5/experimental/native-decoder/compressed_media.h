@@ -27,6 +27,8 @@ inline void timingNoteForMedia(const char* format,...) {
 inline bool MediaAudioInitialized=false; // All session opens occur serially on the app thread.
 class MediaPcm {
     Log log;uint64_t (*clockUs)();pthread_mutex_t mutex=PTHREAD_MUTEX_INITIALIZER;
+    pthread_cond_t spaceAvailable=PTHREAD_COND_INITIALIZER;
+    bool timedWaitAvailable=true; // Only the single PCM producer writes this flag.
     pthread_t thread{};bool started=false,ending=false,stop=false,failed=false,rebuffering=false;bool pauseRequested=false,pauseAcknowledged=false;bool timedSink=false,nativePortHeld=false,sampleClock=false;uint64_t lastAcceptedUs=0,sampleClockWaitUs=0;
     int port=-1;alignas(16) int16_t ring[64][2048]{};int16_t pending[2048]{};
     unsigned head=0,count=0,partial=0;uint64_t origin=0,frames=0,underruns=0,emptySince=0,emptyUs=0,maxEmptyUs=0,longEmpty=0;unsigned capacity=16;unsigned highwater=0;uint64_t submitLockWaitUs=0;
@@ -52,10 +54,10 @@ class MediaPcm {
             if(!count){if(hadOutput && !empty){++underruns;empty=true;emptySince=clockUs();rebuffering=true;log("media_rebuffer_begin audio_frames=%llu",(unsigned long long)frames);}pthread_mutex_unlock(&mutex);sceKernelUsleep(500);continue;}
             if(rebuffering && count<6 && !ending){pthread_mutex_unlock(&mutex);sceKernelUsleep(500);continue;}
             if(emptySince){uint64_t gap=clockUs()-emptySince;emptyUs+=gap;origin+=gap;rebuffering=false;log("media_rebuffer_resume pause_us=%llu blocks=%u",(unsigned long long)gap,count);if(gap>maxEmptyUs)maxEmptyUs=gap;if(gap>25000)++longEmpty;emptySince=0;}
-            int16_t* block=blocks[outputIndex++%2].samples;memcpy(block,ring[head],sizeof(blocks[0].samples));head=(head+1)%capacity;--count;
+            int16_t* block=blocks[outputIndex++%2].samples;memcpy(block,ring[head],sizeof(blocks[0].samples));head=(head+1)%capacity;--count;pthread_cond_signal(&spaceAvailable);
             if(!origin) origin=clockUs();pthread_mutex_unlock(&mutex);
             uint64_t submitBegin=clockUs();int rc=timedSink?sceKernelUsleep(21333):submit(block);uint64_t submitUs=clockUs()-submitBegin;totalSubmitUs+=submitUs;if(submitUs>maxSubmitUs)maxSubmitUs=submitUs;if(submitUs>30000)++slowSubmits;++submitted;guardsOk=checkGuards();if(!guardsOk)rc=-1;
-            pthread_mutex_lock(&mutex);if(rc<0){failed=stop=true;}else{frames+=1024;lastAcceptedUs=clockUs();}pthread_mutex_unlock(&mutex);
+            pthread_mutex_lock(&mutex);if(rc<0){failed=stop=true;pthread_cond_broadcast(&spaceAvailable);}else{frames+=1024;lastAcceptedUs=clockUs();}pthread_mutex_unlock(&mutex);
             if(rc<0) break;hadOutput=true;empty=false;
         }
         pthread_mutex_lock(&mutex);bool cancelled=stop;pthread_mutex_unlock(&mutex);
@@ -71,20 +73,37 @@ class MediaPcm {
             if(stop || failed){pthread_mutex_unlock(&mutex);return false;}
             if(pauseRequested)until=clockUs()+5000000;
             if(count<capacity){memcpy(ring[(head+count)%capacity],pending,sizeof(pending));++count;if(count>highwater)highwater=count;partial=0;pthread_mutex_unlock(&mutex);return true;}
-            bool running=started;pthread_mutex_unlock(&mutex);
+            // The consumer releases one slot per output block (about 21 ms).
+            // A timed wait also preserves the producer watchdog while paused.
+            bool running=started;
 #ifndef PSTUBE_NATIVE_BUFFERED
-            if(!running){log("media_pcm_prestart_full=1");return false;}
+            if(!running){pthread_mutex_unlock(&mutex);log("media_pcm_prestart_full=1");return false;}
 #else
             (void)running;
 #endif
-            if(clockUs()>=until){log("media_pcm_write_timeout=1");return false;}sceKernelUsleep(500);
+            if(clockUs()>=until){pthread_mutex_unlock(&mutex);log("media_pcm_write_timeout=1");return false;}
+            if(!timedWaitAvailable){pthread_mutex_unlock(&mutex);sceKernelUsleep(2000);continue;}
+            timespec wake{};
+            int rc=clock_gettime(CLOCK_REALTIME,&wake);
+            if(!rc){
+                wake.tv_nsec+=100000000;
+                if(wake.tv_nsec>=1000000000){++wake.tv_sec;wake.tv_nsec-=1000000000;}
+                rc=pthread_cond_timedwait(&spaceAvailable,&mutex,&wake);
+            }
+            pthread_mutex_unlock(&mutex);
+            if(rc && rc!=ETIMEDOUT){
+                timedWaitAvailable=false;
+                log("media_pcm_wait_fallback rc=%d",rc);
+            }
         }
     }
 public:
+    static constexpr unsigned StreamingReserveBlocks=64,StartupReserveBlocks=8;
+
     void debugMetrics(unsigned& bufferedMs,uint64_t& underrunTotal){pthread_mutex_lock(&mutex);bufferedMs=unsigned(uint64_t(count)*1024*1000/48000);underrunTotal=underruns;pthread_mutex_unlock(&mutex);}
 
     MediaPcm(Log logger,uint64_t (*timer)()):log(logger),clockUs(timer){}
-    ~MediaPcm(){finish(false);pthread_mutex_destroy(&mutex);}
+    ~MediaPcm(){finish(false);pthread_cond_destroy(&spaceAvailable);pthread_mutex_destroy(&mutex);}
     void configureSampleClock(bool enabled){sampleClock=enabled;log("media_sample_clock enabled=%d estimate=accepted_blocks_minus_one_plus_capped_elapsed",enabled);}
     bool configureCapacity(unsigned blocks){if(started || count || blocks<6 || blocks>64)return false;capacity=blocks;log("media_pcm_capacity blocks=%u milliseconds=%u bytes=%u",capacity,capacity*1024*1000/48000,capacity*4096);return true;}
     bool openPortOnlySink(){if(!open())return false;timedSink=nativePortHeld=true;log("media_audio_port_only enabled=1 native_submit=0");return true;}
@@ -98,11 +117,11 @@ public:
         if(partial){memset(pending+partial*2,0,(1024-partial)*4);if(!block())return false;}
         pthread_mutex_lock(&mutex);ending=true;pthread_mutex_unlock(&mutex);return true;
     }
-    void cancel(){pthread_mutex_lock(&mutex);stop=true;pthread_mutex_unlock(&mutex);}
+    void cancel(){pthread_mutex_lock(&mutex);stop=true;pthread_cond_broadcast(&spaceAvailable);pthread_mutex_unlock(&mutex);}
     bool unhealthy(){pthread_mutex_lock(&mutex);bool value=failed || stop;pthread_mutex_unlock(&mutex);return value;}
     bool prebuffer(unsigned blocks,uint64_t timeout){uint64_t until=clockUs()+timeout;
-        while(clockUs()<until){pthread_mutex_lock(&mutex);unsigned ready=count;bool bad=failed || stop;pthread_mutex_unlock(&mutex);
-            if(bad)return false;if(ready>=blocks){log("media_prebuffer blocks=%u target=%u queued_ms=%u",ready,blocks,ready*1024*1000/48000);return true;}sceKernelUsleep(500);}
+        while(clockUs()<until){pthread_mutex_lock(&mutex);unsigned ready=count;bool finished=ending;bool bad=failed || stop;pthread_mutex_unlock(&mutex);
+            if(bad || (finished && !ready))return false;if(ready>=blocks || (finished && ready)){log("media_prebuffer blocks=%u target=%u queued_ms=%u",ready,blocks,ready*1024*1000/48000);return true;}sceKernelUsleep(500);}
         log("media_prebuffer_timeout=1");return false;}
     bool clockSnapshot(uint64_t& mediaUs){
         pthread_mutex_lock(&mutex);uint64_t now=clockUs();
@@ -155,7 +174,7 @@ public:
     uint64_t first(){pthread_mutex_lock(&mutex);uint64_t v=origin;pthread_mutex_unlock(&mutex);return v;}
     bool finish(bool drain){if(port<1) return true;
         if(drain && partial){memset(pending+partial*2,0,(1024-partial)*4);if(!block()) drain=false;}
-        pthread_mutex_lock(&mutex);ending=true;if(!drain || !started) stop=true;pthread_mutex_unlock(&mutex);
+        pthread_mutex_lock(&mutex);ending=true;if(!drain || !started) stop=true;pthread_cond_broadcast(&spaceAvailable);pthread_mutex_unlock(&mutex);
         if(started){pthread_join(thread,nullptr);started=false;}
         int rc=timedSink && !nativePortHeld?0:sceAudioOutClose(port);port=-1;bool ok=!failed && rc==0;
         log("media_sample_clock_result enabled=%d wait_us=%llu",sampleClock,(unsigned long long)sampleClockWaitUs);

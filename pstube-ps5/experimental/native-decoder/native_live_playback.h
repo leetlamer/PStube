@@ -3,6 +3,7 @@
 #include <deque>
 #include "live_timeline.h"
 #include "live_adaptive.h"
+#include "native_buffer_policy.h"
 namespace pstube_native {
 inline unsigned NativeSelectedLiveHeight=0;
 inline int64_t NativeLivePositionUs=0,NativeLiveWatchedUs=0;
@@ -38,7 +39,7 @@ namespace pstube_native {
 // signed media URLs never receive the account Authorization header.
 class NativeHlsInput {
     DecoderApi& api;Log log;DirectVideoRangeCache ring;pthread_mutex_t mutex=PTHREAD_MUTEX_INITIALIZER;pthread_cond_t changed=PTHREAD_COND_INITIALIZER;pthread_t worker{};
-    size_t head=0,count=0;static constexpr size_t Capacity=8*1024*1024;bool started=false,done=false,failed=false;std::string url,agent;LiveAdaptiveVideo adaptive;
+    size_t head=0,count=0;const size_t capacity=size_t(nativeBufferProfile(NativeBufferLevel).liveMiB)*1024*1024;bool started=false,done=false,failed=false;std::string url,agent;LiveAdaptiveVideo adaptive;
     static void* entry(void* p){static_cast<NativeHlsInput*>(p)->work();return nullptr;}
     NativeHlsInput* audioReader=nullptr;
     void endStream(bool error){
@@ -53,8 +54,8 @@ class NativeHlsInput {
         return n;
     }
     bool enqueue(char* bytes,size_t n){auto& self=*this;size_t left=n;
-        while(left){pthread_mutex_lock(&self.mutex);while(self.count==Capacity && !self.cancelled.load())pthread_cond_wait(&self.changed,&self.mutex);if(self.cancelled.load()){pthread_mutex_unlock(&self.mutex);return 0;}
-            size_t at=(self.head+self.count)%Capacity,take=std::min(left,std::min(Capacity-self.count,Capacity-at));memcpy(static_cast<char*>(self.ring.memory.address)+at,bytes,take);self.count+=take;bytes+=take;left-=take;pthread_cond_broadcast(&self.changed);pthread_mutex_unlock(&self.mutex);}return true;}
+        while(left){pthread_mutex_lock(&self.mutex);while(self.count==self.capacity && !self.cancelled.load())pthread_cond_wait(&self.changed,&self.mutex);if(self.cancelled.load()){pthread_mutex_unlock(&self.mutex);return 0;}
+            size_t at=(self.head+self.count)%self.capacity,take=std::min(left,std::min(self.capacity-self.count,self.capacity-at));memcpy(static_cast<char*>(self.ring.memory.address)+at,bytes,take);self.count+=take;bytes+=take;left-=take;pthread_cond_broadcast(&self.changed);pthread_mutex_unlock(&self.mutex);}return true;}
     void work(){uint64_t next=0;bool initial=true,ok=true;unsigned segments=0,retries=0;std::string initialization;
         while(!cancelled.load()){
             smarttube::Request request;request.httpGet=true;request.url=url;request.userAgent=agent;std::string body,error;smarttube::LiveHlsMediaInfo media;
@@ -80,13 +81,13 @@ public:
     std::atomic<bool> cancelled{false};
     NativeHlsInput(DecoderApi& decoder,Log trace):api(decoder),log(trace),ring(api,log){}
     bool shareWith(NativeHlsInput& reader){
-        if(started || !reader.ring.open(Capacity))return false;
+        if(started || !reader.ring.open(reader.capacity))return false;
         audioReader=&reader;
         return true;
     }
-    bool start(const std::string& source,const std::string& userAgent,const LiveAdaptiveVideo& video={}){adaptive=video;if(source.compare(0,8,"https://") || !ring.open(Capacity))return false;url=source;agent=userAgent;pthread_attr_t attr;int rc=pthread_attr_init(&attr);if(rc)return false;rc=pthread_attr_setstacksize(&attr,1024*1024);if(!rc)rc=pthread_create(&worker,&attr,entry,this);pthread_attr_destroy(&attr);started=rc==0;return started;}
+    bool start(const std::string& source,const std::string& userAgent,const LiveAdaptiveVideo& video={}){adaptive=video;if(source.compare(0,8,"https://") || !ring.open(capacity))return false;log("live_buffer_profile level=%s ring_bytes=%zu",nativeBufferProfile(NativeBufferLevel).name,capacity);url=source;agent=userAgent;pthread_attr_t attr;int rc=pthread_attr_init(&attr);if(rc)return false;rc=pthread_attr_setstacksize(&attr,1024*1024);if(!rc)rc=pthread_create(&worker,&attr,entry,this);pthread_attr_destroy(&attr);started=rc==0;return started;}
     static int read(void* p,uint8_t* bytes,int size){if(size<=0)return AVERROR(EINVAL);auto& self=*static_cast<NativeHlsInput*>(p);pthread_mutex_lock(&self.mutex);while(!self.count && !self.done && !self.cancelled.load())pthread_cond_wait(&self.changed,&self.mutex);
-        size_t n=std::min(size_t(size),std::min(self.count,Capacity-self.head));if(n){memcpy(bytes,static_cast<char*>(self.ring.memory.address)+self.head,n);self.head=(self.head+n)%Capacity;self.count-=n;}bool bad=self.failed;pthread_cond_broadcast(&self.changed);pthread_mutex_unlock(&self.mutex);return n?int(n):bad?AVERROR(EIO):AVERROR_EOF;}
+        size_t n=std::min(size_t(size),std::min(self.count,self.capacity-self.head));if(n){memcpy(bytes,static_cast<char*>(self.ring.memory.address)+self.head,n);self.head=(self.head+n)%self.capacity;self.count-=n;}bool bad=self.failed;pthread_cond_broadcast(&self.changed);pthread_mutex_unlock(&self.mutex);return n?int(n):bad?AVERROR(EIO):AVERROR_EOF;}
     void cancel(){cancelled=true;pthread_mutex_lock(&mutex);pthread_cond_broadcast(&changed);pthread_mutex_unlock(&mutex);}
     void finish(){cancel();if(started){pthread_join(worker,nullptr);started=false;}}
     ~NativeHlsInput(){finish();pthread_cond_destroy(&changed);pthread_mutex_destroy(&mutex);}

@@ -139,7 +139,8 @@ public:
 #endif
         overlay.height=height;overlay.fps=fps;overlay.seconds=seconds;
 #ifdef PSTUBE_NATIVE_BETA_UI
-        if(betaCanvas && uiCacheMapped){uiCacheReady=false;uiCacheBuilding=true;drawBetaPlayerUi(-1);memcpy(uiCacheMapped,linear,size_t(Width)*Height*4);uiCacheBuilding=false;uiCacheReady=true;betaCanvas->releaseTextCaches();log("player_ui_cache ready=1 before_decoder=1 bytes=%zu",size_t(Width)*Height*4);}
+        uiCacheReady=false;
+        if(enabled && betaCanvas && uiCacheMapped){uiCacheBuilding=true;drawBetaPlayerUi(-1);memcpy(uiCacheMapped,linear,size_t(Width)*Height*4);uiCacheBuilding=false;uiCacheReady=true;betaCanvas->releaseTextCaches();log("player_ui_cache ready=1 before_decoder=1 bytes=%zu",size_t(Width)*Height*4);}
 #endif
     }
     void setPlayerTime(int64_t pts){overlay.sourceUs=pts;}
@@ -174,7 +175,7 @@ public:
             char text[160];unsigned t=unsigned(std::max<int64_t>(0,overlay.sourceUs)/1000000),d=unsigned(std::max<int64_t>(0,betaDuration)/1000000);box(50,788,1820,40,0xff080f18);snprintf(text,sizeof(text),"%u:%02u / %u:%02u",t/60,t%60,d/60,d%60);PlayerOverlay::clippedText(linear,60,794,text,3,450,Width,Height);
             snprintf(text,sizeof(text),"SOURCE %uX%u %uFPS %s",sourceWidth,sourceHeight,overlay.fps,NativeLiveHevc?"HEVC":NativeLiveMode && !NativeLiveVp9?"AVC":"VP9");PlayerOverlay::clippedText(linear,540,794,text,3,660,Width,Height);
             snprintf(text,sizeof(text),"OUTPUT %uX%u %s",outputWidth,outputHeight,hdrActive?"HDR10":"SDR");PlayerOverlay::clippedText(linear,1260,794,text,3,600,Width,Height);
-            box(50,856,1820,54,0xff080f18);box(60,870,1800,8,0xff344657);int progress=betaDuration>0?int(std::clamp<int64_t>(overlay.sourceUs,0,betaDuration)*1800/betaDuration):0;box(60,870,progress,8,0xffe53935);
+            box(50,856,1820,54,0xff080f18);box(60,870,1800,8,0xff344657);int progress=nativeTimelineWidth(overlay.sourceUs,betaDuration);int buffered=nativeTimelineWidth(NativeBufferedVideoUs.load(std::memory_order_relaxed),betaDuration);if(buffered>progress)box(60+progress,870,buffered-progress,8,NativeBufferColor);box(60,870,progress,8,0xffe53935);
             if(betaDuration>0){if(NativeSponsorEnabled){const uint32_t colors[]={0xff00d400,0xffffff00,0xff00ffff,0xff0202ed,0xffcc00ff};for(const auto& range:NativeSponsorMarkers){int a=60+int(std::clamp(range.start*1000000/betaDuration,0.0,1.0)*1800),b=60+int(std::clamp(range.end*1000000/betaDuration,0.0,1.0)*1800);if(b>a)box(a,870,b-a,8,colors[std::min(4u,range.category)]);}}
                 const char* chapterTitle=nullptr;for(const auto& chapter:NativeFeatures.chapters){if(chapter.startUs<=overlay.sourceUs)chapterTitle=chapter.title.c_str();if(chapter.startUs>0 && chapter.startUs<betaDuration){int gap=60+int(chapter.startUs*1800/betaDuration);box(gap-2,869,4,10,0xff080f18);}}if(chapterTitle)PlayerOverlay::clippedText(linear,60,888,chapterTitle,2,1800,Width,Height);}
 
@@ -246,7 +247,9 @@ public:
     }
     bool showTransportMenu(int focus){if(!betaCanvas || !linear)return false;betaTransportFocus=focus;overlay.show(clockUs(),overlay.paused);restorePanelBackground();drawBetaPlayerUi(focus);drawBetaSidePanel();unsigned index=serial%2;tilePresentation(index);return flip(index);}
     bool showSeekPreview(int64_t position,const smarttube::Image* image,const char* status,unsigned previewSeconds){if(!betaCanvas || !linear)return false;
-        int64_t original=overlay.sourceUs;overlay.sourceUs=position;drawBetaPlayerUi(position>=original?2:0);overlay.sourceUs=original;
+        drawBetaPlayerUi(-1);
+        int cursor=nativeTimelineWidth(position,betaDuration);
+        probe::rect(linear,60+cursor-3,865,6,18,nativeUiPixel(0xffeef6ff),Width,Height);
         probe::rect(linear,796,568,328,208,nativeUiPixel(0xff080f18),Width,Height);
         if(image && image->width>0 && image->height>0 && image->pixelCount()>=size_t(image->width)*image->height){const uint32_t* source=image->data();for(unsigned y=0;y<180;++y)for(unsigned x=0;x<320;++x){size_t sy=size_t(y)*image->height/180,sx=size_t(x)*image->width/320;linear[size_t(572+y)*Width+800+x]=nativeUiPixel(source[sy*image->width+sx]);}}
         else PlayerOverlay::text(linear,808,644,"PREVIEW LOADING",2,Width,Height);

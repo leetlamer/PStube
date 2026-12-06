@@ -15,7 +15,7 @@ AUDIO='--audio' in sys.argv
 PACED='--paced' in sys.argv or AUDIO or MEDIA
 PRESENT='--present' in sys.argv or PACED
 SUSTAINED='--sustained' in sys.argv or PRESENT
-BUILD=APP/('build/native-v196' if HTTPS else 'build/native-v028' if HTTP else 'build/native-v027' if BUFFERED else 'build/native-v026' if MEDIA else 'build/native-v025' if AUDIO else 'build/native-v024' if PACED else 'build/native-v023' if PRESENT else 'build/native-v022' if SUSTAINED else 'build/native-v021'); OUT=BUILD/'module'; SDK=ROOT/'vendor/ps5-payload-sdk'
+BUILD=APP/('build/native-v200' if HTTPS else 'build/native-v028' if HTTP else 'build/native-v027' if BUFFERED else 'build/native-v026' if MEDIA else 'build/native-v025' if AUDIO else 'build/native-v024' if PACED else 'build/native-v023' if PRESENT else 'build/native-v022' if SUSTAINED else 'build/native-v021'); OUT=BUILD/'module'; SDK=ROOT/'vendor/ps5-payload-sdk'
 LD=ROOT/'build/tools/ld.lld'
 commands=[]
 def run(args):
@@ -76,6 +76,6 @@ def main():
     (OUT/'sce_module/libc.prx').write_bytes(outputs[0]);shutil.copy2(APP/'sce_sys/icon0.png',OUT/'sce_sys/icon0.png')
     run([tool,'self','--inspect','--in',OUT/'eboot.bin'])
     hashes={str(p.relative_to(BUILD)):hashlib.sha256(p.read_bytes()).hexdigest() for p in (OUT/'eboot.bin',OUT/'sce_module/libc.prx',BUILD/'native-module.elf',BUILD/'main.o')}
-    (BUILD/'manifest.json').write_text(json.dumps({'reference_commit':REV,'stage':'Native PStube v.196: Cached 4K playback controls, parallel tiling and account history' if HTTPS else 'unverified repeated-frame timing test' if SUSTAINED else 'rebuilt picture probe; see matching console evidence','deployed':False,'title_registered':False,'title_metadata':'App-owned metadata generated from the existing registered title template' if HTTPS else 'omitted for isolated probe','sha256':hashes,'commands':commands},indent=2))
+    (BUILD/'manifest.json').write_text(json.dumps({'reference_commit':REV,'stage':'Native PStube v.200: Previous and next video controls' if HTTPS else 'unverified repeated-frame timing test' if SUSTAINED else 'rebuilt picture probe; see matching console evidence','deployed':False,'title_registered':False,'title_metadata':'App-owned metadata generated from the existing registered title template' if HTTPS else 'omitted for isolated probe','sha256':hashes,'commands':commands},indent=2))
     print('PASS: isolated native test built; container integrity valid. No upload or console execution performed by this script.')
 if __name__=='__main__':main()

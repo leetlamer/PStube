@@ -11,6 +11,22 @@ class NativePlaybackDialogs {
     bool save(DirectVideoRangeCache& saved){return saved.open((FrameWords*4+0x3fff)&~size_t(0x3fff)) && presenter.saveUiFrame(static_cast<uint32_t*>(saved.memory.address),FrameWords);}
     bool restore(const DirectVideoRangeCache& saved){return presenter.restoreUiFrame(static_cast<const uint32_t*>(saved.memory.address),FrameWords);}
 public:
+    NativeVideoNavigation navigation;
+    static VideoNavigationAction videoAction(void* context,bool previous,bool afterRestart){
+        auto& self=*static_cast<NativePlaybackDialogs*>(context);
+        auto action=self.navigation.press(previous,NativeLiveMode,self.presenter.playerPosition(),afterRestart);
+        if(action==VideoNavigationAction::Restart){
+            NativeSeekDestination=0;
+            NativeFastSeek=false;
+            NativeSponsorLastEnd=-1;
+            NativeFeatureStatus="Restarted · Previous again for previous video";
+        }else if(action==VideoNavigationAction::Unavailable){
+            NativeFeatureStatus=previous?"First video in this list":"Last video in this list";
+        }
+        self.log("native_video_navigation direction=%s result=%s position_us=%lld",previous?"previous":"next",
+            action==VideoNavigationAction::Restart?"restart":action==VideoNavigationAction::Unavailable?"list_edge":"change",(long long)self.presenter.playerPosition());
+        return action;
+    }
     NativePlaybackDialogs(DecoderApi& decoder,NativePresenter& output,NativeControls& input,Log trace,uint64_t (*timer)()):api(decoder),presenter(output),controls(input),log(trace),clockUs(timer){}
     static int seekAction(void* context,bool forward,bool fast){return static_cast<NativePlaybackDialogs*>(context)->seek(forward,fast);}
     static int optionsAction(void* context,bool){return static_cast<NativePlaybackDialogs*>(context)->quality();}
