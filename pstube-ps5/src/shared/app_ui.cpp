@@ -124,9 +124,9 @@ void Canvas::text(const std::string& value,int x,int y,int size,uint32_t color,i
     }
 }
 unsigned Canvas::loadIcons() {
-    const char* names[]={"icon_home","icon_subscriptions","icon_channels","icon_history","icon_playlist","icon_music","icon_gaming","icon_live","icon_news","icon_shorts","icon_settings","action_search","action_channel","action_chat","action_playlist_add","action_subscribe","action_video_stats","action_screen_off","settings_dearrow","lb_ic_play","lb_ic_pause","lb_ic_skip_next","lb_ic_skip_previous","lb_ic_thumb_up","lb_ic_thumb_down","lb_ic_cc","action_info"};
-    impl_->icons.clear();for(auto name:names) {const auto* asset=embeddedIcon(name);if(!asset) continue;int w=0,h=0,n=0;if(!stbi_info_from_memory(asset->data,(int)asset->size,&w,&h,&n) || w<1 || h<1 || w>512 || h>512) continue;auto* data=stbi_load_from_memory(asset->data,(int)asset->size,&w,&h,&n,4);if(!data) continue;
-        if(w>0 && h>0 && w<=512 && h<=512) {Image image;image.width=image.height=64;image.pixels.resize(4096);for(int y=0;y<64;++y) for(int x=0;x<64;++x) {auto* pixel=data+((size_t)(y*h/64)*w+x*w/64)*4;image.pixels[y*64+x]=((uint32_t)pixel[3]<<24)|((uint32_t)pixel[0]<<16)|((uint32_t)pixel[1]<<8)|pixel[2];}impl_->icons.emplace(name,std::move(image));}stbi_image_free(data);
+    impl_->icons.clear();
+    for(const auto& asset:embeddedIcons) {int w=0,h=0,n=0;if(!stbi_info_from_memory(asset.data,(int)asset.size,&w,&h,&n) || w<1 || h<1 || w>512 || h>512) continue;auto* data=stbi_load_from_memory(asset.data,(int)asset.size,&w,&h,&n,4);if(!data) continue;
+        if(w>0 && h>0 && w<=512 && h<=512) {Image image;image.width=image.height=64;image.pixels.resize(4096);for(int y=0;y<64;++y) for(int x=0;x<64;++x) {auto* pixel=data+((size_t)(y*h/64)*w+x*w/64)*4;image.pixels[y*64+x]=((uint32_t)pixel[3]<<24)|((uint32_t)pixel[0]<<16)|((uint32_t)pixel[1]<<8)|pixel[2];}impl_->icons.emplace(asset.name,std::move(image));}stbi_image_free(data);
     }return (unsigned)impl_->icons.size();
 }
 bool Canvas::icon(const std::string& name,Rect view,uint32_t tint) {
