@@ -1,5 +1,9 @@
 # PStube Native 1.0.0 — first stable release
 
+## 2.0.0
+
+PS React browsing interface, keyboard and per-account search history, UHD live improvements, menu clock, portrait Shorts and channel ordering. [Full release notes](docs/RELEASE_2.0.0.md).
+
 ## 1.2.0
 
 - **Move to the next or previous video.** Next opens the next playable thumbnail in the list you came from. Previous restarts the video you are watching. Press it again within ten seconds of the picture returning to open the preceding video. On a live stream, Previous goes directly to the preceding video. The timeline and L2/R2 still let you seek within a video.
