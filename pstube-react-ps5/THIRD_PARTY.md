@@ -1,0 +1,11 @@
+# Third-party software
+
+PS5 React — created by half144 and PS5 React contributors. The original project is at https://github.com/half144/ps5-react and its continuation is at https://github.com/JVK3R/ps5-react. This prototype uses list-windowing code from revision `8ac27130f418f715f6ceeacd4ce028af397dab14`. The GPL, attribution term and notice are in `licenses/PS5-React-*`.
+
+The Embedded React host configuration and reconciler adapter are from https://github.com/JVK3R/embedded-react at revision `cf5dfe4fae966fe21a265acc3dd3b054d245f981`, licensed under Apache 2.0. See `licenses/Embedded-React-*`. The PStube canvas host supplies its platform drawing operations.
+
+React 18.3.1, React Reconciler 0.29.2 and Scheduler 0.23.2 are distributed under the MIT license. The console uses Pacbrew's QuickJS 2026-06-04. The desktop renderer uses the corresponding upstream source from https://bellard.org/quickjs/. esbuild 0.28.2 is a build-time tool. PStube and native playback dependency notices are in `licenses/PStube-THIRD-PARTY.md` and the accompanying license files.
+
+The live SABR protocol implementation follows the format definitions and live-head request in the SmartTube ExoPlayer fork. The PStube C++ transport, response parser and regression tests were written for this prototype. See https://github.com/yuliskov/SmartTube/tree/master/exoplayer-amzn-2.10.6/library/sabr.
+
+Expat parses live DASH manifests. The console build uses the pinned static library supplied with pacbrew v0.40.2. Its MIT notice is in [licenses/Expat.txt](licenses/Expat.txt).
