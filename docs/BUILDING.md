@@ -1,3 +1,16 @@
+# Building PStube 2.0.0
+
+The 2.0.0 app lives in `pstube-react-ps5/`. Build on macOS with the native toolchain described below. Use the 2.0.0 source/relink archive for additional pinned dependencies and link inputs. Extract the PS5 React and Embedded React ZIPs and QuickJS tarball under `reference/`; keep the original archives in `reference/archives/`. Dependencies and checksums are listed in `pstube-react-ps5/dependencies.json`.
+
+```sh
+python3 pstube-react-ps5/scripts/build.py
+python3 pstube-react-ps5/scripts/package.py
+```
+
+The installable file is `pstube-react-ps5/dist/PStube-2.0.0-PS5.zip`.
+
+## Historical 1.2.0 build
+
 # Building PStube v.1.2.0
 
 The current release is native build200. The old `pstube-ps5/scripts/build.py`
