@@ -1,0 +1,123 @@
+#include "../native/react_surface.h"
+#include "../experimental/native-decoder/native_jpeg.h"
+#include <cassert>
+#include <chrono>
+#include <cstdarg>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <unistd.h>
+using namespace smarttube;
+static void logLine(const char* fmt,...){va_list args;va_start(args,fmt);vprintf(fmt,args);va_end(args);puts("");}
+static void testSearch(){
+    char path[]="/tmp/pstube-rc2-search-XXXXXX";
+    int fd=mkstemp(path);assert(fd>=0);close(fd);
+    Keyboard k;k.open(path,"");assert(!k.editing && k.recent.empty() && !k.submit());
+    assert(!k.select() && k.editing);
+    auto press=[&](int r,int c){k.row=r;k.column=c;return k.select();};
+    press(4,0);press(1,0);press(4,2);press(4,1);press(1,1);press(0,1);
+    assert(k.value=="Q @2" && k.symbols);
+    assert(Keyboard::keyStart(4,2)*2+Keyboard::keyWidth(4,2)==20);
+    k.row=3;k.column=5;k.move(0,1);assert(k.column==2);
+    k.move(0,-1);assert(k.column==5);
+    press(4,3);assert(k.value=="Q @");press(3,9);assert(k.value.empty());
+    std::string all;
+    for(bool symbols:{false,true}){
+        k.symbols=symbols;k.upper=false;
+        for(int row=0;row<4;++row)for(int col=0;col<10;++col)
+            if(k.label(row,col).size()==1)all+=k.label(row,col);
+    }
+    for(int c=33;c<=126;++c)if(!(c>='A' && c<='Z'))assert(all.find(char(c))!=std::string::npos);
+    k.value="   ";assert(!press(4,4));
+    k.value=std::string(96,'a');press(1,0);assert(k.value.size()==96);
+    k.value="4K 🎵";k.erase();assert(k.value=="4K ");
+    for(int i=0;i<36;++i){k.value="Channel "+std::to_string(i);assert(k.remember(path));}
+    k.value="  channel 30  ";assert(k.remember(path));k.open(path,"");
+    assert(!k.editing && k.value.empty() && k.recent.size()==32 && k.recent.front()=="channel 30");
+    for(int i=0;i<40;++i)k.move(0,1);
+    assert(k.historyIndex==31 && k.firstRecent()==23 && k.select() && k.value=="Channel 4");
+    k.open(path,"Channel 4");assert(!k.select() && k.editing && !k.back() && k.back());
+    unlink(path);
+    puts("PASS: keyboard modes, key navigation, symbols, center space, search history persistence and recall");
+}
+int main(int argc,char** argv){
+    assert(argc>=3);
+    testSearch();
+    {
+        char dir[]="/tmp/pstube-prefs-XXXXXX";
+        assert(mkdtemp(dir));
+        std::string path=std::string(dir)+"/preferences.json";
+        Library state;
+        assert(!state.load(path.c_str()) && state.preferences.sponsorMute && state.preferences.dearrow);
+        std::ofstream(path)<<"{}";
+        assert(state.load(path.c_str()) && state.preferences.sponsorMute && state.preferences.dearrow);
+        std::ofstream(path)<<R"({"ps5SponsorMute":0,"ps5DeArrowTitles":0})";
+        assert(state.load(path.c_str()) && !state.preferences.sponsorMute && state.preferences.dearrow);
+        assert(!state.preferences.dearrowTitles && state.preferences.dearrowThumbnails);
+        std::ofstream(path)<<R"({"ps5SponsorSkip":1,"ps5SponsorMute":0,"ps5DeArrow":0})";
+        assert(state.load(path.c_str()) && state.preferences.sponsorMute && !state.preferences.dearrow);
+        state.preferences.sponsorMute=false;
+        assert(state.save(path.c_str()));
+        Library reopened;
+        assert(reopened.load(path.c_str()) && !reopened.preferences.sponsorMute && !reopened.preferences.dearrow);
+        unlink(path.c_str());rmdir(dir);
+        puts("PASS: fresh preferences, legacy keys and saved SponsorBlock/DeArrow choices");
+    }
+    {
+        auto card=[](const char* id){Video video;video.id=id;return video;};
+        std::vector<Video> items{card("A"),card("B")},page{card("B"),card("C"),card("C"),card("D"),card("E")};
+        std::vector<Shelf> shelves{{"First",0,2}},rows{{"Second",0,3},{"Third",3,2}};
+        assert(appendStreamPage(items,shelves,page,rows,SIZE_MAX,"")==3);
+        assert(shelves.size()==3 && shelves[1].first==2 && shelves[1].count==1);
+        assert(shelves[2].first==3 && shelves[2].count==2);
+        page={card("B"),card("F")};
+        assert(appendStreamPage(items,shelves,page,{},1,"continue")==1);
+        assert(items[3].id=="F" && shelves[2].first+shelves[2].count==items.size());
+    }
+    Canvas c;assert(c.loadFont("pstube-ps5/assets/NotoSans-Regular.ttf"));assert(c.loadIcons());
+    std::vector<uint32_t> pixels(1920*1080);c.surface({pixels.data(),1920,1080,1920});BrowseView v;
+    v.menuItems={Home,Search,Music,Gaming,Live,News,Shorts,Favorites,LocalHistory,Settings,Quit};
+    v.heading="Home";v.controlHint="D-pad  Browse     Cross  Play     Triangle  Search";
+    std::vector<std::shared_ptr<Image>> art;
+    for(int i=2;i<argc;i++){std::ifstream input(argv[i],std::ios::binary);std::string bytes((std::istreambuf_iterator<char>(input)),{});auto img=decodeThumbnail(bytes);assert(img&&img->width);art.push_back(img);}
+    const char* names[]={"Night drive in Tokyo","Live at the studio","First look at the new season","A day on the coast","The opening stage","On the road","Weekend playlist","After the final whistle"};
+    for(int i=0;i<80;++i){Video video;video.id="sample-"+std::to_string(i);video.title=names[i%8];video.channel=i%2?"Studio Sessions":"Field Notes";video.views=i%2?"38K views":"120K views";video.badge=i==5?"LIVE":"12:41";video.watchedPercent=i?0:44;v.videos.push_back(video);v.thumbnails[video.id]=art[i%art.size()];}
+    for(int i=0;i<4;++i)v.shelves.push_back({i==0?"Recommended":i==1?"Music for you":"More to watch",size_t(i*20),20,0,{}});
+    v.shelfOffsets.resize(4);v.description="Discover more from the channels you watch.";
+    assert(pstube_react::initialize(logLine));assert(pstube_react::browse(c,v,-1,0,{}));assert(pixels[0]==0xff101824);
+    auto write=[&](std::string suffix){std::ofstream out(std::string(argv[1])+suffix,std::ios::binary);out<<"P6\n1920 1080\n255\n";for(auto p:pixels){char bytes[]={char(p>>16),char(p>>8),char(p)};out.write(bytes,3);}assert(out.good());};
+    write("-home.ppm");
+    v.selected=20;v.verticalOffset=1;
+    assert(pstube_react::browse(c,v,-1,0,{}));write("-centered.ppm");
+    std::vector<std::shared_ptr<Image>> portraits;
+    for(int i=2;i<argc;i++){
+        std::ifstream f(argv[i],std::ios::binary);
+        std::string bytes((std::istreambuf_iterator<char>(f)),{});
+        auto image=pstube_native::decodeNativeJpeg(bytes.data(),bytes.size(),nullptr,nullptr,0,{}, {},270,480);
+        assert(image && image->width==270 && image->height==480);
+        portraits.push_back(std::move(image));
+    }
+    for(size_t i=20;i<40;i++)v.thumbnails[v.videos[i].id]=portraits[i%portraits.size()];
+    v.shelves[1].portrait=true;v.shelves[1].title="Shorts";
+    assert(pstube_react::browse(c,v,-1,0,{}));write("-home-shorts.ppm");
+    for(size_t i=20;i<40;i++)v.thumbnails[v.videos[i].id]=art[i%art.size()];
+    v.shelves[1].portrait=false;v.shelves[1].title="Music for you";
+    v.selected=0;v.verticalOffset=0;
+    Video checked;checked.id="SBQGWYx51UA";checked.title="Live broadcast";
+    drawPlaybackCheck(c,checked,"Sign in to confirm you’re not a bot","The page needs to be reloaded.",true);
+    assert(pixels[310*1920+1380]==0xffffffff && pixels[(310+4*8)*1920+1380+4*8]==0xff000000);
+    write("-playback-check.ppm");
+    v.contentHidden=true;v.heading="Settings";v.menu=Settings;assert(pstube_react::browse(c,v,-1,0,{}));write("-settings.ppm");
+    v.contentHidden=false;v.heading="Home";v.menu=Home;v.sidebar=true;v.sidebarExpansion=1;assert(pstube_react::browse(c,v,-1,0,{}));write("-rail.ppm");
+    v.shelves.clear();v.shelfOffsets.clear();v.shorts=true;v.heading="Shorts";v.sidebar=false;v.sidebarExpansion=0;assert(pstube_react::browse(c,v,-1,0,{}));assert(pstube_react::browse(c,v,-1,0,{}));
+    v.shorts=false;v.channelList=true;v.channelRail=v.videos;v.channelOffset=30;v.channelCursor=36;assert(pstube_react::browse(c,v,-1,0,{}));
+    v.channelList=false;v.shelves.resize(40,{"Shelf",0,8,0,{}});v.shelfOffsets.resize(40);v.verticalOffset=2.9999;assert(pstube_react::browse(c,v,-1,0,{}));
+    Keyboard keyboard;keyboard.value="Live music";keyboard.recent={"Live jazz","4K travel","Music sessions","Gaming live"};
+    keyboard.historyIndex=1;assert(pstube_react::browse(c,v,-1,0,{},&keyboard));write("-search-history.ppm");
+    keyboard.historyIndex=-1;keyboard.upper=true;keyboard.editing=true;keyboard.sheetProgress=1;keyboard.row=4;keyboard.column=2;
+    assert(pstube_react::browse(c,v,-1,0,{},&keyboard));write("-search.ppm");
+    assert(pixels[908*1920+760]==0xff77ccff);
+    keyboard.symbols=true;keyboard.value="Jazz & soul";assert(pstube_react::browse(c,v,-1,0,{},&keyboard));write("-search-symbols.ppm");
+    for(unsigned tick=0;tick<720;++tick){v.verticalOffset=(tick%180)/8.0;v.sidebarExpansion=double(tick%12)/12;assert(pstube_react::browse(c,v,-1,0,{}));}
+    pstube_react::shutdown();assert(pstube_react::initialize(logLine));assert(pstube_react::browse(c,v,-1,0,{}));pstube_react::shutdown();puts("PASS: two real QuickJS sessions with PStube canvas, thumbnails, scrolling and settings");
+}
