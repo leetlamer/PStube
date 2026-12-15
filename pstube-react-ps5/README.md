@@ -1,37 +1,39 @@
-# PStube 2.0.0
+# PStube 2.1.0 for PS5
 
-PStube 2.0.0 brings a new living-room interface built with **PS React (PS5 React)** and keeps native PS5 video decoding. The home-screen icon is now **PStube v.2.0.0**.
+This standalone release uses a native C++ port of SmartTube's MediaServiceCore request builder and client selection. PStube retains its PS React interface, PS5 network transport, segment readers and native VP9 player. No companion computer is needed.
 
-### What’s new since 1.2.0
+## Installation
 
-- **A new way to browse.** Home, Gaming, Music, News and Live show named rows. As you move down, the selected row stays near the center with a glimpse of the rows above and below. Shorts use tall, phone-shaped cards, including in Home. Hold Up or Down to move faster through the side menu.
-- **A TV keyboard with saved search history.** Open Search to see recent terms beneath the search box. The keyboard rises from the bottom and includes uppercase letters, symbols and a centered spacebar. Each account and Guest keep their own last 32 searches on this PS5.
-- **Better live video support.** PStube can play 1440p and 4K VP9 live streams when YouTube offers a compatible source. It starts with the best available track within your quality setting, checks eligible broadcasts again for a higher quality, and returns to the working track if an upgrade fails. Live uses your existing sign-in. Quality varies by broadcast and some streams still require verification.
-- **A clock and date in the menu.** Open the side menu to see a large clock with the date underneath. Both slide away when you return to the videos.
-- **Thumbnails and details load in the background.** PStube reuses cached details and loads ratings separately, so waiting for ratings on one video doesn’t hold up the next card. Cards show available channel details, duration or live status, and watch progress.
-- **Newest channel uploads first.** Highlight a subscribed channel to see its videos. An active broadcast stays pinned at the top, followed by uploads in newest-first order when the channel’s uploads feed is available. The playback controls also show the channel picture when available.
-- **Simpler settings and better first-install defaults.** Settings groups Playback, SponsorBlock, DeArrow, Accounts and Network. SponsorBlock skips marked sponsor segments by default. DeArrow shows community titles and thumbnails where available. Updating a React release candidate preserves your choices.
+Close PStube. Copy the complete `homebrew/PPSA99922` directory from `PStube-2.1.0-PS5.zip` into `/data/homebrew/`, merging with the existing title if present. Open **PStube v.2.1.0** with a compatible native PS5 loader. The title ID and installation directory are unchanged. The loader must expose the installed folder for writing.
 
-### Playback and accounts
+## Local data
 
-Regular videos retain native VP9 playback at up to 4K and 60 fps, plus HDR10 on compatible content and displays. Four buffer settings, seek previews, chapter marks, captions, previous/next controls and account history carry over from the native player. Open Technical stats to see the actual source resolution.
+PStube creates three directories inside `/data/homebrew/PPSA99922/` on launch. It sets and checks mode `0777` on these directories, including existing ones. The app leaves the installation directory and its parent permissions unchanged. Removing a directory itself requires write access to its parent.
 
-### Download and install
+| Directory | Contents |
+| --- | --- |
+| `settings/` | Playback and network preferences, library, account slots and search history |
+| `cache/` | Disposable channel images and video metadata |
+| `logs/` | The latest launch log in `pstube-v2.1.0.log` |
 
-Download **PStube-2.0.0-PS5.zip**, close PStube, and extract the included `homebrew/PPSA99922` folder into `/data/homebrew/` with your compatible native PS5 loader. Open **PStube v.2.0.0** from the home screen. A compatible homebrew-enabled PS5 and native loader are required. The app launches without OnionHEN or websrv.
+Close the app before deleting these directories. Clearing settings also removes saved sign-ins. The next launch recreates missing directories. Account and proxy credential files use mode `0600`. Anyone with access to the shared directories can still remove or replace entries.
 
-- **Coming from 1.2.0?** Version 2.0.0 has a separate title ID and can sit beside 1.2.0. Pair your account in the new app.
-- **Coming from a React release candidate?** Install over `PPSA99922` to keep saved accounts, settings and searches.
-- **For developers:** the repository includes the React UI and native player source. The source/relink download includes additional build materials. Use **SHA256SUMS** to verify the downloads.
+Earlier releases stored data directly under `/data`. This version leaves those files untouched and reuses any settings already inside the app folder. Pair again or, with the app closed, copy your existing `pstube-react-native-library.json`, `pstube-react-native-network.json`, `pstube-react-ps5-account.json*` and optional `pstube-ps5-oauth.json` into the new `settings/` directory. Preserve private file permissions. Leave old caches behind.
+
+## Playback
+
+Triangle opens Search. If you report a playback problem, please mention whether you used Guest or a linked account. Review launch logs for private information before sharing.
+
+The resolver uses the SmartTube TV page and living-room configuration, reads the published player timestamp, and requests formats using supported SmartTube clients. Guest selection can use TV, visionOS, older TV, Safari and iOS. Signed-in playback checks the two TV clients first. If they request a reload or update, or provide no compatible media, the resolver can request public formats using the separate Guest session. That request contains no account token, cookies, linked playlist ID or account visitor data. Account actions and history remain tied to the signed-in TV session. A sign-in, age or verification prompt stops the lookup. The build supports direct compatible files, segmented on-demand feeds and supported live manifests. It does not implement SmartTube's complete Android runtime, JavaScript signature processing or proof-of-origin service. Some videos may remain unavailable.
 
 ## Local development
 
-Run from the workspace root on the existing macOS build machine.
+Run these commands from `pstube-react-ps5/` on the configured macOS build machine.
 
-- `python3 pstube-react-ps5/scripts/build.py` bundles the JSX and builds and inspects the console executable. It reuses the existing PS5 SDK, FFmpeg build and public network libraries. The matching ELF and build manifest are in `build/release-2.0.0/` inside this project.
-- `pstube-react-ps5/scripts/test-host.sh` runs layout regressions and the native renderer with real QuickJS, fonts and sample images. `python3 pstube-react-ps5/scripts/test-player.py` checks playback navigation, buffering, subscription pagination and account-history requests.
-- `python3 pstube-react-ps5/scripts/package.py` produces the upload directory and a verified full-install ZIP in this project's `dist/`.
+- `sh scripts/test-smarttube.sh` checks generated profiles, app storage and the native resolver against two SmartTube fixtures.
+- `sh scripts/test-host.sh` runs the UI and QuickJS renderer tests.
+- `python3 scripts/test-player.py` checks navigation, accounts, browsing, adaptive streams and decoding.
+- `python3 scripts/build.py` builds the title and preserves the matching ELF and manifest under `build/release-2.1.0/`.
+- `python3 scripts/package.py` checks the executable, stages the five title files, verifies the archive and writes a SHA-256 receipt in `dist/`.
 
-The interface lives in `ui/app.jsx`. It uses the Embedded React mutation renderer from the PS5 React dependency lock and PS5 React's list-windowing code. The host adapter in `native/react_surface.cpp` composes the UI onto the existing native surface, using a retained list of drawing commands. Navigation and presentation share one controller and display owner. Media, thumbnails, audio clocks and account tokens remain in native code. The desktop preview exercises the production bundle and canvas with local sample data.
-
-Dependency archive hashes are in `dependencies.json`. Upstream sources are in the workspace's `reference/` directory. See [third-party notices](THIRD_PARTY.md).
+The build uses the existing PS5 SDK, FFmpeg, Pacbrew and the pinned sources in the workspace's `reference/` directory. See [third-party notices](THIRD_PARTY.md) and [console tests](docs/CONSOLE_TEST.md).
