@@ -15,3 +15,7 @@ Expat parses live DASH manifests. The console build uses the pinned static libra
 The native request builder, TV configuration reader and player selection adapt [MediaServiceCore](https://github.com/yuliskov/MediaServiceCore/tree/db543d4d5d639cbf3084e3870b0dac6e4e2524a1), pinned by the local SmartTube 32.72 snapshot at `a945135eee6387cd6549b87604ad673944c06b5d`. Copyright (c) 2020-present yuliskov. See the [MIT license](licenses/MediaServiceCore.txt).
 
 `scripts/smarttube_profiles.py` extracts the supported client definitions from AppClient.kt, Constants.kt and DefaultHeaders.kt and checks their order against VideoInfoService.java. The build checks the generated file against the local submodule source. The C++ implementation adapts QueryBuilder.kt, AppInfo.java, TvConfig.java and the V2 VideoInfoApi and VideoInfoService. The host tests read the upstream regular and SABR-only player fixtures from 2025-11-10. The archive contains neither these fixtures nor an Android runtime.
+
+## Optional PS5 homebrew package
+
+The PKG build uses [LibProsperoPkg](https://github.com/drakmor/LibProsperoPKG/tree/be79990357efa6c1a873ae7443dec6e640172914), copyright 2026 SvenGDK and contributors, under GPL-3.0-or-later. The build tool runs separately on the host. Its sample app, optional right.sprx resource and build tools are excluded from PStube.

@@ -1,26 +1,38 @@
-# PStube 2.1.0 for PS5
+# PStube 2.1.1 for PS5
 
-This standalone release uses a native C++ port of SmartTube's MediaServiceCore request builder and client selection. PStube retains its PS React interface, PS5 network transport, segment readers and native VP9 player. No companion computer is needed.
+This standalone PS5 app uses a native C++ port of SmartTube's MediaServiceCore request builder and client selection. PStube retains its PS React interface, PS5 network transport, segment readers and native VP9 player. No companion computer is needed.
 
 ## Installation
 
-Close PStube. Copy the complete `homebrew/PPSA99922` directory from `PStube-2.1.0-PS5.zip` into `/data/homebrew/`, merging with the existing title if present. Open **PStube v.2.1.0** with a compatible native PS5 loader. The title ID and installation directory are unchanged. The loader must expose the installed folder for writing.
+**Upgrading from 2.1.0?** The new PS5 title ID is `PTUB50001`. Your PS5 may show a new tile. Close PStube and check the title name in `/data/homebrew/PPSA99922/sce_sys/param.json` before moving anything. [Snes9x PS5](https://github.com/MisterTemaki/snes9xPS5) also uses that old folder. Leave it alone if it belongs to Snes9x or you are unsure.
+
+If the old folder belongs to PStube, back up its `settings/` folder. For a ZIP upgrade, rename the old PStube folder to `PStube` before merging the new files. If both folders already exist, back up both and keep the settings you want. For a PKG upgrade, copy just your PStube settings into `/data/homebrew/PStube/settings/` and keep the old PStube app backup outside the folders your loader scans.
+
+### ZIP installation
+
+Extract `PStube-2.1.1-PS5.zip` and copy the included `homebrew/PStube` folder into `/data/homebrew/`. Merge with the existing folder and replace the app files. Check that the executable is at `/data/homebrew/PStube/eboot.bin`. Open **PStube v.2.1.1** with a compatible native PS5 homebrew loader. Keep the folder name exactly as shown.
+
+### Optional PS5 homebrew PKG
+
+Use the ZIP or the PKG, one at a time. Both have the same title ID. The experimental PKG needs a compatible PS5 homebrew package installer and a writable `/data/homebrew/` directory. Installation and launch from the PKG have not been tested on hardware. Back up your settings before changing installation methods.
 
 ## Local data
 
-PStube creates three directories inside `/data/homebrew/PPSA99922/` on launch. It sets and checks mode `0777` on these directories, including existing ones. The app leaves the installation directory and its parent permissions unchanged. Removing a directory itself requires write access to its parent.
+PStube creates three directories inside `/data/homebrew/PStube/` on launch. It sets and checks mode `0777` on these directories, including existing ones. A PKG install can create the missing `PStube` folder with mode `0777`. Existing app folder and parent permissions stay unchanged. Removing a directory itself requires write access to its parent.
 
 | Directory | Contents |
 | --- | --- |
 | `settings/` | Playback and network preferences, library, account slots and search history |
 | `cache/` | Disposable channel images and video metadata |
-| `logs/` | The latest launch log in `pstube-v2.1.0.log` |
+| `logs/` | The latest launch log in `pstube-v2.1.1.log` |
 
 Close the app before deleting these directories. Clearing settings also removes saved sign-ins. The next launch recreates missing directories. Account and proxy credential files use mode `0600`. Anyone with access to the shared directories can still remove or replace entries.
 
-Earlier releases stored data directly under `/data`. This version leaves those files untouched and reuses any settings already inside the app folder. Pair again or, with the app closed, copy your existing `pstube-react-native-library.json`, `pstube-react-native-network.json`, `pstube-react-ps5-account.json*` and optional `pstube-ps5-oauth.json` into the new `settings/` directory. Preserve private file permissions. Leave old caches behind.
+Releases before 2.1.0 stored data directly under `/data`. This version leaves those files untouched and reuses any settings already inside the app folder. Pair again or, with the app closed, copy your existing `pstube-react-native-library.json`, `pstube-react-native-network.json`, `pstube-react-ps5-account.json*` and optional `pstube-ps5-oauth.json` into the new `settings/` directory. Preserve private file permissions. Leave old caches behind.
 
 ## Playback
+
+While watching an on-demand video, use Left or Right for 10-second steps and L2 or R2 for larger jumps. Release the controls to start a three-second countdown. Adjusting the time restarts the countdown. Press Cross to seek immediately or Circle to cancel.
 
 Triangle opens Search. If you report a playback problem, please mention whether you used Guest or a linked account. Review launch logs for private information before sharing.
 
@@ -33,7 +45,7 @@ Run these commands from `pstube-react-ps5/` on the configured macOS build machin
 - `sh scripts/test-smarttube.sh` checks generated profiles, app storage and the native resolver against two SmartTube fixtures.
 - `sh scripts/test-host.sh` runs the UI and QuickJS renderer tests.
 - `python3 scripts/test-player.py` checks navigation, accounts, browsing, adaptive streams and decoding.
-- `python3 scripts/build.py` builds the title and preserves the matching ELF and manifest under `build/release-2.1.0/`.
+- `python3 scripts/build.py` builds the title and preserves the matching ELF and manifest under `build/release-2.1.1/`.
 - `python3 scripts/package.py` checks the executable, stages the five title files, verifies the archive and writes a SHA-256 receipt in `dist/`.
 
-The build uses the existing PS5 SDK, FFmpeg, Pacbrew and the pinned sources in the workspace's `reference/` directory. See [third-party notices](THIRD_PARTY.md) and [console tests](docs/CONSOLE_TEST.md).
+The build uses the existing PS5 SDK, FFmpeg, Pacbrew and the pinned sources in the workspace's `reference/` directory. See [third-party notices](THIRD_PARTY.md).
