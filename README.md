@@ -6,6 +6,8 @@ Watch YouTube on a homebrew-enabled PS5 or PS5 Pro. Browse from the couch, follo
 
 **[Download for PS5](https://github.com/leetlamer/PStube/releases/download/v2.1.1/PStube-2.1.1-PS5.zip)** · [All downloads](https://github.com/leetlamer/PStube/releases/tag/v2.1.1) · [Install or upgrade](docs/NATIVE_INSTALL.md) · [Controls](docs/NATIVE_FEATURES.md#controller-shortcuts)
 
+Have feedback? Contact me anytime in [#Aus on Discord](https://discord.gg/STHz3MExNa).
+
 ## What’s new in 2.1.1
 
 - Fixed an issue that could stop a video and incorrectly suggest lowering the resolution.
@@ -13,9 +15,9 @@ Watch YouTube on a homebrew-enabled PS5 or PS5 Pro. Browse from the couch, follo
 - Improved seeking. You now have three seconds after your last adjustment to choose a time. Press Cross to jump immediately or Circle to cancel.
 - Renamed the app folder from `PPSA99922` to `PStube`.
 
-**New title ID — `PTUB50001`.** The old ID is also used by [Snes9x PS5](https://github.com/MisterTemaki/snes9xPS5). Before upgrading, check that `PPSA99922` belongs to PStube. Leave any Snes9x folder untouched. [Follow the upgrade guide](https://github.com/leetlamer/PStube/blob/v2.1.1/docs/NATIVE_INSTALL.md) to keep your settings.
+**New title ID — `PTUB50001`.** The old ID is also used by [Snes9x PS5](https://github.com/MisterTemaki/snes9xPS5). Before upgrading, check that `PPSA99922` belongs to PStube. Leave any Snes9x folder untouched. [Follow the upgrade guide](https://github.com/leetlamer/PStube/blob/main/docs/NATIVE_INSTALL.md) to keep your settings.
 
-**Choose one install method.** The ZIP is recommended. The optional PS5 homebrew PKG uses the same title ID and requires a compatible installer. The PKG has been checked on a computer but has not been tested on a PS5.
+**PKG update** — The replacement `PStube-2.1.1-PS5.pkg` installed and launched successfully on PS5. If you saw `CE-100096-6` with the original package, download the PKG again. The ZIP is unchanged. Use only one install method at a time because both use the same title ID.
 
 ## What you can do with PStube
 
@@ -89,7 +91,7 @@ Extract `PStube-2.1.1-PS5.zip` and copy the included `homebrew/PStube` folder in
 
 ### Optional PS5 homebrew PKG
 
-Use the ZIP or the PKG, one at a time. Both have the same title ID. The experimental PKG needs a compatible PS5 homebrew package installer and a writable `/data/homebrew/` directory. Installation and launch from the PKG have not been tested on hardware. Back up your settings before changing installation methods.
+Use the ZIP or the PKG, one at a time. Both have the same title ID. The [updated 2.1.1 PKG](https://github.com/leetlamer/PStube/releases/download/v2.1.1/PStube-2.1.1-PS5.pkg) installed and launched successfully on PS5. It needs a compatible PS5 homebrew package installer and a writable `/data/homebrew/` directory. If the original package gave you `CE-100096-6`, download the replacement and check it against `SHA256SUMS` on the release page. Back up your settings before changing installation methods.
 
 [Changelog](CHANGELOG.md) · [Build instructions](docs/BUILDING.md) · [Third-party credits](pstube-react-ps5/THIRD_PARTY.md) · [License](LICENSE)
 
