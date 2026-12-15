@@ -8,9 +8,9 @@
 #include <unistd.h>
 
 // The loader mounts /app0 for bundled assets. Only the installed title's
-// existing writable directory is eligible for runtime data.
+// PStube folder is eligible for runtime data.
 #ifndef PSTUBE_STORAGE_TEST
-#define PSTUBE_ROOT "/data/homebrew/PPSA99922"
+#define PSTUBE_ROOT "/data/homebrew/PStube"
 #endif
 #define PSTUBE_SETTINGS PSTUBE_ROOT "/settings"
 #define PSTUBE_CACHE PSTUBE_ROOT "/cache"
@@ -31,7 +31,11 @@ inline bool directory(const char* path, bool create) {
     return close(fd)==0 && ok;
 }
 inline bool prepare() {
-    if(!directory(PSTUBE_ROOT,false))return false;
+    // A PKG installation has no extracted folder. Never create its parent
+    // or change permissions on an existing install.
+    if(!directory(PSTUBE_ROOT,false)){
+        if(errno!=ENOENT || mkdir(PSTUBE_ROOT,0777)!=0 || !directory(PSTUBE_ROOT,true))return false;
+    }
     bool settings=directory(PSTUBE_SETTINGS,true);
     bool cache=directory(PSTUBE_CACHE,true);
     bool logs=directory(PSTUBE_LOGS,true);
