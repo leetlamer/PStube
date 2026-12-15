@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 app=pstube-react-ps5
-build="$app/build/release-2.1.0"
+build="$app/build/release-2.1.1"
 js=reference/quickjs-2026-06-04
 python3 "$app/scripts/bundle.py"
 node "$app/tests/react-ui.test.mjs"

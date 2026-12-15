@@ -10,7 +10,7 @@ REV='08bcab5de76cb7507ecc0bc3e1d4bca9bea13788'
 REF=ROOT/('reference/EVO-PLAYER-PS5-'+REV); NATIVE=REF/'tools/native-app'
 HTTPS=HTTP=BUFFERED=MEDIA=PACED=PRESENT=SUSTAINED=True
 AUDIO=False
-BUILD=APP/'build/release-2.1.0'; OUT=BUILD/'module'; SDK=ROOT/'vendor/ps5-payload-sdk'
+BUILD=APP/'build/release-2.1.1'; OUT=BUILD/'module'; SDK=ROOT/'vendor/ps5-payload-sdk'
 LD=ROOT/'build/tools/ld.lld'
 commands=[]
 def run(args):
@@ -63,7 +63,7 @@ def main():
         assert hashlib.sha256((ports/'lib/libexpat.a').read_bytes()).hexdigest()=='2b0a3b7058bd3b0f0807aa51d247a4b412853407c0a1dddb1ee91ecff7f90213'
         networkInputs=[BUILD/'react_surface.o',ports/'lib/quickjs/libquickjs.a',BUILD/'console_curl.o','--start-group',*[ports/'lib'/('lib'+n+'.a') for n in ['curl','ssl','crypto','psl','zstd','z','expat']],'--end-group','--wrap=fcntl']
         if HTTPS:networkInputs += [BUILD/'core.o',BUILD/'json.o',BUILD/'app_state.o',BUILD/'app_ui.o',BUILD/'oauth.o',BUILD/'tv_oauth.o',BUILD/'live_hls.o',SDK/'target/lib/libc++.a',SDK/'target/lib/libc++abi.a',SDK/'target/lib/libunwind.a']
-        if HTTPS:networkInputs += ['--wrap='+n for n in ['malloc','calloc','av_malloc','av_mallocz','av_realloc','av_realloc_f','posix_memalign','realloc','free','av_free']]
+        if HTTPS:networkInputs += ['--wrap='+n for n in ['malloc','calloc','av_malloc','av_mallocz','av_realloc','av_realloc_f','av_fast_realloc','posix_memalign','realloc','free','av_free']]
     codecInputs=[]
     if MEDIA:
         codecInputs=['--start-group',*[BASE/'build/codecs/install/lib'/('lib'+n+'.a') for n in ['avformat','swresample','avcodec','avutil']],'--end-group']
@@ -81,6 +81,6 @@ def main():
     (OUT/'sce_module/libc.prx').write_bytes(outputs[0]);shutil.copy2(APP/'sce_sys/icon0.png',OUT/'sce_sys/icon0.png')
     run([tool,'self','--inspect','--in',OUT/'eboot.bin'])
     hashes={str(p.relative_to(BUILD)):hashlib.sha256(p.read_bytes()).hexdigest() for p in (OUT/'eboot.bin',OUT/'sce_module/libc.prx',BUILD/'native-module.elf',BUILD/'main.o')}
-    (BUILD/'manifest.json').write_text(json.dumps({'reference_commit':REV,'stage':'PStube 2.1.0' if HTTPS else 'unverified repeated-frame timing test' if SUSTAINED else 'rebuilt picture probe; see matching console evidence','deployed':False,'title_registered':False,'title_metadata':'App-owned metadata generated from the existing registered title template' if HTTPS else 'omitted for isolated probe','sha256':hashes,'commands':commands},indent=2))
+    (BUILD/'manifest.json').write_text(json.dumps({'reference_commit':REV,'stage':'PStube 2.1.1' if HTTPS else 'unverified repeated-frame timing test' if SUSTAINED else 'rebuilt picture probe; see matching console evidence','deployed':False,'title_registered':False,'title_metadata':'App-owned metadata generated from the existing registered title template' if HTTPS else 'omitted for isolated probe','sha256':hashes,'commands':commands},indent=2))
     print('PASS: isolated native test built; container integrity valid. No upload or console execution performed by this script.')
 if __name__=='__main__':main()
