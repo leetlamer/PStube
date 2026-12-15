@@ -18,4 +18,4 @@ The native request builder, TV configuration reader and player selection adapt [
 
 ## Optional PS5 homebrew package
 
-The PKG build uses [LibProsperoPkg](https://github.com/drakmor/LibProsperoPKG/tree/be79990357efa6c1a873ae7443dec6e640172914), copyright 2026 SvenGDK and contributors, under GPL-3.0-or-later. The build tool runs separately on the host. Its sample app, optional right.sprx resource and build tools are excluded from PStube.
+The original experimental PKG script uses [LibProsperoPkg](https://github.com/drakmor/LibProsperoPKG/tree/be79990357efa6c1a873ae7443dec6e640172914), copyright 2026 SvenGDK and contributors, under GPL-3.0-or-later. The build tool runs separately on the host. Its sample app, optional right.sprx resource and build tools are excluded from PStube.
