@@ -195,8 +195,8 @@ int main(int argc,char** argv) {
 #else
     bool decode=true;
     for(int i=1;i<argc;++i) if(strcmp(argv[i],"--decode")==0) decode=true;
-    logFile=appStorage::writeFile(PSTUBE_LOGS "/pstube-v2.1.0.log");
-    note("PStube 2.1.0 launch storage_ready=%d",storageReady);
+    logFile=appStorage::writeFile(PSTUBE_LOGS "/pstube-v2.1.1.log");
+    note("PStube 2.1.1 launch storage_ready=%d",storageReady);
     if(!logFile) note("log_open_failed errno=%d continuing_with_kernel_log=1",errno);
     note("PStube Native Probe 1.08 process=registered_native_title mode=picture software_fallback=0");
     int user=-1;int init=sceUserServiceInitialize(nullptr);int status=sceUserServiceGetInitialUser(&user);

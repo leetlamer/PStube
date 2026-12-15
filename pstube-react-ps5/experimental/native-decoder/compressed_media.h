@@ -7,6 +7,7 @@ extern "C" {
 }
 #include <pthread.h>
 #include "allocation_audit.h"
+#include "audio_tail_clock.h"
 #include <atomic>
 namespace pstube_native {
 inline Log MediaLog=nullptr;
@@ -29,7 +30,7 @@ class MediaPcm {
     Log log;uint64_t (*clockUs)();pthread_mutex_t mutex=PTHREAD_MUTEX_INITIALIZER;
     pthread_cond_t spaceAvailable=PTHREAD_COND_INITIALIZER;
     bool timedWaitAvailable=true; // Only the single PCM producer writes this flag.
-    pthread_t thread{};bool started=false,ending=false,stop=false,failed=false,rebuffering=false;bool pauseRequested=false,pauseAcknowledged=false,videoBuffering=false;bool timedSink=false,nativePortHeld=false,sampleClock=false;uint64_t lastAcceptedUs=0,sampleClockWaitUs=0;
+    pthread_t thread{};bool started=false,ending=false,drained=false,stop=false,failed=false,rebuffering=false;bool pauseRequested=false,pauseAcknowledged=false,videoBuffering=false;bool timedSink=false,nativePortHeld=false,sampleClock=false;uint64_t lastAcceptedUs=0,sampleClockWaitUs=0;
     int port=-1;alignas(16) int16_t ring[64][2048]{};int16_t pending[2048]{};
     unsigned head=0,count=0,partial=0;uint64_t origin=0,frames=0,underruns=0,emptySince=0,emptyUs=0,maxEmptyUs=0,longEmpty=0;unsigned capacity=16;unsigned highwater=0;uint64_t submitLockWaitUs=0;
     static void* entry(void* p){static_cast<MediaPcm*>(p)->work();return nullptr;}
@@ -65,7 +66,10 @@ class MediaPcm {
         log("media_output_timing calls=%llu total_submit_us=%llu max_submit_us=%llu submits_over_30ms=%llu",(unsigned long long)submitted,(unsigned long long)totalSubmitUs,(unsigned long long)maxSubmitUs,(unsigned long long)slowSubmits);
         log("media_audio_parser_serialization enabled=%d fair=%d audio_lock_wait_us=%llu",MediaSerializeAudioParser,MediaFairAudioParser,(unsigned long long)submitLockWaitUs);
         guardsOk=guardsOk && checkGuards();log("media_output_guards ok=%d blocks=%llu alignment=256 double_buffer=1 native_submit=%d native_port=%d",guardsOk,(unsigned long long)submitted,!timedSink,!timedSink || nativePortHeld);
-        if(!guardsOk){pthread_mutex_lock(&mutex);failed=true;pthread_mutex_unlock(&mutex);}
+        pthread_mutex_lock(&mutex);
+        if(!guardsOk)failed=true;
+        drained=ending && !count && !failed && !stop;
+        pthread_mutex_unlock(&mutex);
     }
     bool block(){
         uint64_t until=clockUs()+5000000;
@@ -130,11 +134,11 @@ public:
         bool ok=sampleClock && started && frames>=1024 && !failed && !stop && !pauseRequested && !videoBuffering && (!rebuffering || (ending && !count));
         pthread_mutex_unlock(&mutex);return ok;
     }
-    bool videoTarget(uint64_t timestamp,uint64_t& target){
+    bool videoTarget(uint64_t timestamp,uint64_t& target,bool finalPicture=false){
         uint64_t begin=clockUs(),until=begin+10000000,lastMediaUs=0;
         while(clockUs()<until){pthread_mutex_lock(&mutex);
             bool bad=failed || stop;bool ready=origin && !rebuffering;uint64_t now=clockUs();target=origin+timestamp;
-            if(sampleClock){uint64_t elapsed=lastAcceptedUs && now>lastAcceptedUs?now-lastAcceptedUs:0;if(elapsed>21333)elapsed=21333;
+            if(sampleClock){uint64_t elapsed=audioClockElapsed(lastAcceptedUs && now>lastAcceptedUs?now-lastAcceptedUs:0,finalPicture,drained);
                 uint64_t mediaUs=frames>=1024?(frames-1024)*1000000/48000+elapsed:0;
                 // A large source timestamp gap can need more than ten seconds of
                 // healthy audio playback. Timeout only when audio stops advancing.

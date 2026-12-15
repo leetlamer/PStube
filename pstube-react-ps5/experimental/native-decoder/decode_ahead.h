@@ -14,7 +14,7 @@ class DecodeAhead {
     unsigned capacity=4,prebufferPictures=3;bool guardedOutput=false;VisibleTimestamps visibleTimestamps;unsigned existingInputs=0;unsigned visibleSubmitted=0,prerollSubmitted=0;int64_t discardBefore=-1;int64_t lastInputTimestamp=-1;
     unsigned nativePipeline=4;bool progressiveOptimization=true;bool cacheTransfers=false;unsigned completionWaitUs=0;uint64_t outputChanged=0,totalCompletionWaitUs=0;int64_t changedPts[32]{};unsigned changedCount=0;
     PictureAudit* audit=nullptr;DirectBlock memory;pthread_mutex_t mutex=PTHREAD_MUTEX_INITIALIZER;pthread_cond_t changed=PTHREAD_COND_INITIALIZER;pthread_t thread{};
-    bool initializationComplete=false,initializationOk=false;bool timestampOverflow=false;bool decoderClosed=false,cancellationObserved=false;bool running=false,stopped=false,ended=false,failed=false,workerOk=false,shown=false,pending=false;unsigned head=0,count=0,highwater=0;int64_t pts=-1,lastPts=-1;
+    bool initializationComplete=false,initializationOk=false;bool timestampOverflow=false;bool decoderClosed=false,cancellationObserved=false,inputUnavailable=false;bool running=false,stopped=false,ended=false,failed=false,workerOk=false,shown=false,pending=false;unsigned head=0,count=0,highwater=0;int64_t pts=-1,lastPts=-1;
     struct Entry{SceVideodec2OutputInfo picture{};int64_t pts=-1;} entries[Slots]{};
     static uint64_t signature(const SceVideodec2OutputInfo& out){
         const auto* y=static_cast<const uint8_t*>(out.buffer);const auto* uv=y+size_t(out.pitch)*out.height;uint64_t hash=1469598103934665603ull;
@@ -37,7 +37,7 @@ class DecodeAhead {
         self.copyUs+=copied;if(copied>self.maxCopyUs)self.maxCopyUs=copied;++self.count;if(self.count>self.highwater)self.highwater=self.count;++self.queued;
         self.lastPts=self.pts;self.pending=false;pthread_cond_broadcast(&self.changed);pthread_mutex_unlock(&self.mutex);return true;}
     void work(){bool inputEof=false;DecoderSession decoder(api,log,clockUs);bool ok=decoder.setProgressiveOptimization(progressiveOptimization) && decoder.setUnwrittenGuard(guardedOutput) && decoder.setCacheTransfers(cacheTransfers || guardedOutput) && decoder.open(width,height,false,guardedOutput?nativePipeline:1,hdr10);decoder.setConsumer(consume,this);pthread_mutex_lock(&mutex);initializationOk=ok;initializationComplete=true;pthread_cond_broadcast(&changed);pthread_mutex_unlock(&mutex);log("decode_ahead_initialized ok=%d before_producer=1",ok);
-        while(ok && (guardedOutput?visibleSubmitted<target+prerollSubmitted:queued<target) && coded<target*8+(discardBefore>=0?1800u:0u)){const uint8_t* bytes=nullptr;size_t size=0;int64_t timestamp=-1;if(!input.front(bytes,size,timestamp)){pthread_mutex_lock(&mutex);if(stopped)cancellationObserved=true;pthread_mutex_unlock(&mutex);inputEof=input.cleanEnd();ok=inputEof;break;}
+        while(ok && (guardedOutput?visibleSubmitted<target+prerollSubmitted:queued<target) && coded<target*8+(discardBefore>=0?1800u:0u)){const uint8_t* bytes=nullptr;size_t size=0;int64_t timestamp=-1;if(!input.front(bytes,size,timestamp)){pthread_mutex_lock(&mutex);if(stopped)cancellationObserved=true;pthread_mutex_unlock(&mutex);inputEof=input.cleanEnd();inputUnavailable=!inputEof;ok=inputEof;break;}
             if(audit && !audit->packet(bytes,size,timestamp)){ok=false;input.pop();break;}
             AccessUnit units[8]{};unsigned n=0,visible=0;bool visibility[8]{};ok=splitVp9(bytes,size,units,n);if(n>1)++superframes;
             for(unsigned i=0;ok && i<n;++i){ok=vp9Shown(units[i],visibility[i]);if(visibility[i])++visible;}
@@ -57,6 +57,9 @@ public:
     bool hdr10=false;
     unsigned coded=0,packets=0,superframes=0,hiddenInputs=0,hiddenOutputs=0;uint64_t prerollOutputs=0,queued=0,gateWait=0,copyUs=0,maxCopyUs=0,frontWaits=0,frontWaitUs=0,maxFrontWaitUs=0;DecodeMetrics metrics;
     DecodeAhead(DecoderApi& a,VideoPacketStream& stream,Log l,uint64_t (*timer)(),unsigned w,unsigned h,unsigned pictures):api(a),input(stream),log(l),clockUs(timer),width(w),height(h),target(pictures){}
+    // Read only after finish() has joined the decoder thread.
+    bool closedForAudioRestart()const{return !running && decoderClosed && !failed;}
+    bool closedForVideoRefresh()const{return !running && decoderClosed && (!failed || inputUnavailable);}
     bool canRetryLowerResolution()const{return decoderClosed && timestampOverflow;}
     bool setNativePipeline(unsigned depth){if(running || (depth!=1 && depth!=4))return false;nativePipeline=depth;return true;}
     bool setProgressiveOptimization(bool enabled){if(running)return false;progressiveOptimization=enabled;return true;}

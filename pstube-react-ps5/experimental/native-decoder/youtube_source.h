@@ -161,7 +161,7 @@ struct YouTubePictureObserver {
     }
 };
 } // namespace pstube_native
-#include "smarttube_resolver.h"
+#include "playback_source_cache.h"
 namespace pstube_native {
 inline bool loadTestVideoId(char (&id)[12],Log log){
     memcpy(id,"aqz-KE-bpKQ",12);
@@ -194,11 +194,11 @@ inline bool vp9Shown(const AccessUnit& unit,bool& shown){if(!unit.bytes || !unit
 #include "decode_ahead.h"
 #include "video_rebuffer.h"
 namespace pstube_native {
-struct YouTubePcmCapture {int16_t* samples=nullptr;uint64_t frames=0,startFrame=0;MediaPcm* sink=nullptr;std::atomic<bool> cancel{false};std::atomic<uint64_t> wireBytes{0};HttpRangeReader* preparedReader=nullptr;YouTubeAudioResources* preparedDecoder=nullptr;};
+struct YouTubePcmCapture {int16_t* samples=nullptr;uint64_t frames=0,startFrame=0;MediaPcm* sink=nullptr;std::atomic<bool> cancel{false};std::atomic<uint64_t> wireBytes{0};HttpRangeReader* preparedReader=nullptr;YouTubeAudioResources* preparedDecoder=nullptr;int readError=0;};
 inline bool probeYouTubeAudio(const YouTubeSelection&,Log,uint64_t (*)(),bool,YouTubePcmCapture*);
 struct YouTubeMotionSink {
     NativePresenter& presenter;Log log;uint64_t (*clockUs)();YouTubePictureObserver observer;
-    bool steadyClock=false;uint64_t maxClockDrift=0;
+    bool steadyClock=false;uint64_t maxClockDrift=0;int64_t directEndUs=0;
     MediaPcm* audio=nullptr;bool shown=true,pending=false;int64_t pts=0,firstPts=-1,lastPts=-1;uint64_t origin=0,displayed=0,hiddenOutputs=0;
     YouTubeMotionSink(NativePresenter& p,Log l,uint64_t (*timer)()):presenter(p),log(l),clockUs(timer),observer{p,l}{}
     static bool consume(void* context,const SceVideodec2OutputInfo& out){auto& self=*static_cast<YouTubeMotionSink*>(context);if(!self.shown){++self.hiddenOutputs;return true;}
@@ -206,7 +206,7 @@ struct YouTubeMotionSink {
         bool first=self.firstPts<0;if(first){self.firstPts=self.pts;self.origin=self.clockUs();self.log("youtube_playback_anchor source_pts_us=%lld clock_us=%llu",(long long)self.firstPts,(unsigned long long)self.origin);}
         uint64_t timestamp=static_cast<uint64_t>(self.pts-self.firstPts),target=self.origin+timestamp;
         if(self.audio){
-            if(!self.steadyClock || first){if(!self.audio->videoTarget(timestamp,target))return false;if(first && self.steadyClock)self.origin=target;}
+            if(!self.steadyClock || first){if(!self.audio->videoTarget(timestamp,target,self.directEndUs>0 && self.pts<=self.directEndUs && self.directEndUs-self.pts<=50000))return false;if(first && self.steadyClock)self.origin=target;}
             else{uint64_t media=0;if(!self.audio->clockSnapshot(media)){self.log("youtube_steady_clock_unhealthy=1");return false;}
                 uint64_t now=self.clockUs(),elapsed=now>=self.origin?now-self.origin:0,drift=media>elapsed?media-elapsed:elapsed-media;
                 if(drift>self.maxClockDrift)self.maxClockDrift=drift;
@@ -228,7 +228,9 @@ struct DirectVideoRangeCache {
     bool close(){bool ok=true;if(memory.address){ok=api.unmap(memory.address,memory.size)==0;memory.address=nullptr;}if(memory.offset>=0){ok=(api.releaseDirect(memory.offset,memory.size)==0) && ok;memory.offset=-1;}return ok;}
     ~DirectVideoRangeCache(){close();}
 };
-inline bool probeMovingYouTubeVideo(DecoderApi& api,NativePresenter& presenter,const YouTubeSelection& source,Log log,uint64_t (*clockUs)(),int64_t minimumPts=10000000,bool synchronizedAudio=false,unsigned clipSeconds=5,bool streamVideo=false,bool streamAudio=false,unsigned pauseAfterPictures=0,bool decodeAhead=false,bool steadyClock=false,bool captureAudit=false,unsigned outputWaitUs=0,bool cacheTransfers=false,bool guardedOutput=false,unsigned cancelAfterPictures=0,bool* intentionallyStopped=nullptr,bool stopWhilePaused=false,bool interactive=false,int64_t* restartPts=nullptr,int* completedAction=nullptr,int64_t* lastPresented=nullptr,bool* retryLowerResolution=nullptr,const char* diagnosticTag=nullptr,bool* reachedMediaEnd=nullptr){
+inline bool probeMovingYouTubeVideo(DecoderApi& api,NativePresenter& presenter,const YouTubeSelection& source,Log log,uint64_t (*clockUs)(),int64_t minimumPts=10000000,bool synchronizedAudio=false,unsigned clipSeconds=5,bool streamVideo=false,bool streamAudio=false,unsigned pauseAfterPictures=0,bool decodeAhead=false,bool steadyClock=false,bool captureAudit=false,unsigned outputWaitUs=0,bool cacheTransfers=false,bool guardedOutput=false,unsigned cancelAfterPictures=0,bool* intentionallyStopped=nullptr,bool stopWhilePaused=false,bool interactive=false,int64_t* restartPts=nullptr,int* completedAction=nullptr,int64_t* lastPresented=nullptr,bool* retryLowerResolution=nullptr,const char* diagnosticTag=nullptr,bool* reachedMediaEnd=nullptr,int* audioReadError=nullptr,VideoDenial* videoDenial=nullptr){
+    if(videoDenial)*videoDenial=VideoDenial::None;
+    if(audioReadError)*audioReadError=0;
     if(retryLowerResolution)*retryLowerResolution=false;
     NativeSeekDestination=-1;NativeFastSeek=false;NativeQualityDestination=0;if(lastPresented)*lastPresented=-1;if(restartPts)*restartPts=-1;if(completedAction)*completedAction=0;int controlAction=0;
     bool requestedStop=false;unsigned stopAt=cancelAfterPictures;if(intentionallyStopped)*intentionallyStopped=false;
@@ -328,7 +330,7 @@ inline bool probeMovingYouTubeVideo(DecoderApi& api,NativePresenter& presenter,c
                 uint8_t first=0;primed=primed && prepared->read(&first,1)==1 && prepared->seek(0,SEEK_SET)==0;
             }
             log("youtube_audio_transport_prime ok=%d wire_bytes=%llu owner=ui",primed,(unsigned long long)prepared->transferredBytes());if(!primed){NativePlaybackError="Audio connection could not start. Please retry the video.";reportAllocationAudit(log,"audio_prime_failed");return false;}capture.preparedReader=prepared.get();pcm.configureSampleClock(true);if(!pcm.configureCapacity(MediaPcm::StreamingReserveBlocks) || !pcm.open())return false;
-            preparedDecoder.reset(new YouTubeAudioResources);if(!preparedDecoder->open(*prepared,log)){NativePlaybackError="Audio preparation failed";reportAllocationAudit(log,"audio_demux_prepare_failed");return false;}capture.preparedDecoder=preparedDecoder.get();return true;}
+            if(!prepareAudioDecoder(preparedDecoder,*prepared,log)){NativePlaybackError="Audio preparation failed";reportAllocationAudit(log,"audio_demux_prepare_failed");return false;}capture.preparedDecoder=preparedDecoder.get();return true;}
         bool prepareStream(const YouTubeSelection& selection){if(!preparedDecoder && !primeStream(selection))return false;
             pthread_attr_t attr;int rc=pthread_attr_init(&attr);if(rc)return false;rc=pthread_attr_setstacksize(&attr,2*1024*1024);if(!rc)rc=pthread_create(&writer,&attr,feed,this);pthread_attr_destroy(&attr);running=!rc;log("youtube_audio_producer_start rc=%d bounded_pcm_blocks=%u startup_blocks=%u",rc,MediaPcm::StreamingReserveBlocks,MediaPcm::StartupReserveBlocks);bool ready=running && pcm.prebuffer(MediaPcm::StartupReserveBlocks,30000000);if(!ready){NativePlaybackError="Audio initialization failed. Please retry the video.";reportAllocationAudit(log,"audio_prepare_failed");}startupWire=capture.wireBytes.load();return ready;}
         bool start(){if(streaming)return running && pcm.start();pcm.configureSampleClock(true);if(!pcm.configureCapacity(8) || !pcm.open() || !pcm.write(capture.samples,8192) || !pcm.start())return false;
@@ -348,8 +350,9 @@ inline bool probeMovingYouTubeVideo(DecoderApi& api,NativePresenter& presenter,c
         ok=stream.configurePlayback(policy,source.fps);
         log("video_buffer_profile level=%s target_seconds=%u limit_mib=%u fps=%d",policy.name,policy.seconds,policy.videoMiB,source.fps);
     }else if(ok && source.height>1440)ok=stream.configureBuffer(96,2u*1024*1024,8u*1024*1024);if(ok)ok=stream.open();for(unsigned i=0;ok && i<clip.count;++i)ok=stream.push(static_cast<const uint8_t*>(clip.memory.address)+clip.entries[i].offset,clip.entries[i].size,clip.entries[i].pts);if(interactive && ok)ok=clip.close();}
-    YouTubeMotionSink sink(presenter,log,clockUs);sink.steadyClock=steadyClock;log("youtube_clock_mode steady=%d",steadyClock);unsigned coded=0,hidden=0,compound=0,packets=0;bool pauseDone=false;VideoRebufferStats rebufferStats;
+    YouTubeMotionSink sink(presenter,log,clockUs);sink.steadyClock=steadyClock;if(interactive && !segmented)sink.directEndUs=mediaDuration;log("youtube_clock_mode steady=%d",steadyClock);unsigned coded=0,hidden=0,compound=0,packets=0;bool pauseDone=false;VideoRebufferStats rebufferStats;
     presenter.resetMetrics();
+    bool audioRestartSafe=false,videoRefreshSafe=false;
     if(ok && decodeAhead){PictureAudit audit(api,log);static unsigned diagnosticCount=0;unsigned diagnosticIndex=0;bool diagnosticReady=false;
         if(diagnosticTag && diagnosticCount<4){diagnosticIndex=++diagnosticCount;audit.setBestEffort();diagnosticReady=audit.open(source.width,source.height,std::min(target,static_cast<unsigned>(source.fps)*20),128);log("youtube_diagnostic_capture index=%u tag=%s opened=%d requested_us=%lld frames_cap=%u encoded_cap_mib=128",diagnosticIndex,diagnosticTag,diagnosticReady,(long long)minimumPts,std::min(target,static_cast<unsigned>(source.fps)*20));}
         if(captureAudit)ok=audit.open(source.width,source.height,target,source.height>1440?256:64);
@@ -370,7 +373,7 @@ inline bool probeMovingYouTubeVideo(DecoderApi& api,NativePresenter& presenter,c
         bool naturalTail=false;
         while(ok && sink.displayed<target){
             if(decoded.atEnd()){naturalTail=true;break;}
-            if(interactive){int action=MediaControlPoll(MediaControlContext,audioClip.pcm,log,sink.displayed);if(action<0){ok=false;break;}if(action>6 || action==5){ok=false;break;}if(action>0){controlAction=action;requestedStop=true;stopAt=static_cast<unsigned>(sink.displayed);log("youtube_controller_stop pictures=%u intentional=1",stopAt);break;}}
+            if(interactive){int action=MediaControlPoll(MediaControlContext,audioClip.pcm,log,sink.displayed);if(action<0 || action>6 || action==5){controlAction=action;ok=false;break;}if(action>0){controlAction=action;requestedStop=true;stopAt=static_cast<unsigned>(sink.displayed);log("youtube_controller_stop pictures=%u intentional=1",stopAt);break;}}
             if(cancelAfterPictures && sink.displayed>=cancelAfterPictures){if(stopWhilePaused && !audioClip.pcm.holdPausedForStop(1000000)){ok=false;break;}requestedStop=true;log("youtube_requested_stop pictures=%llu pts_us=%lld intentional=1",(unsigned long long)sink.displayed,(long long)sink.lastPts);break;}
             if(pauseAfterPictures && !pauseDone && sink.displayed>=pauseAfterPictures){
                 log("youtube_av_pause_begin pictures=%llu pts_us=%lld decode_ahead=1",(unsigned long long)sink.displayed,(long long)sink.lastPts);
@@ -391,7 +394,17 @@ inline bool probeMovingYouTubeVideo(DecoderApi& api,NativePresenter& presenter,c
             char encodedPath[160],samplePath[160];snprintf(encodedPath,sizeof(encodedPath),"%spstube-react-native-v200-audit-%03u-%s-source.ivf",captureRoot,diagnosticIndex,diagnosticTag);snprintf(samplePath,sizeof(samplePath),"%spstube-react-native-v200-audit-%03u-%s-pictures.bin",captureRoot,diagnosticIndex,diagnosticTag);
             bool saved=audit.save(encodedPath,samplePath,true);log("youtube_diagnostic_saved index=%u ok=%d playback_ok=%d requested_us=%lld",diagnosticIndex,saved,ok,(long long)minimumPts);
         }
-        bool auditClosed=audit.close();bool released=decoded.close();if(retryLowerResolution)*retryLowerResolution=released && auditClosed && audioOk && streamOk && decoded.canRetryLowerResolution();ok=ok && released && auditClosed;
+        bool auditClosed=audit.close();bool released=decoded.close();
+        // The audio worker is joined at this point. Never retry user stops,
+        // stream errors, decoder failures or partial cleanup.
+        audioRestartSafe=interactive && !requestedStop && !controlAction && !segmented &&
+            decoded.closedForAudioRestart() && audioOk && streamOk && released && auditClosed;
+        // A denied range makes the producer and its dependent decoder report
+        // failure. Check actual resource release separately from playback success.
+        videoRefreshSafe=interactive && !requestedStop && !controlAction && !segmented &&
+            reader.videoRangeDenied() && !streamOk && decoded.closedForVideoRefresh() &&
+            audioOk && !audioClip.capture.readError && released && auditClosed;
+        if(retryLowerResolution)*retryLowerResolution=released && auditClosed && audioOk && streamOk && decoded.canRetryLowerResolution();ok=ok && released && auditClosed;
     }else
     if(ok){DecoderSession decoder(api,log,clockUs);ok=decoder.open(source.width,source.height,false,1);decoder.setConsumer(YouTubeMotionSink::consume,&sink);if(ok && streamVideo)ok=stream.start();if(ok && synchronizedAudio){sink.audio=&audioClip.pcm;ok=audioClip.start();}
         while(ok && sink.displayed<target && (streamVideo || packets<clip.count) && coded<target*8){
@@ -413,9 +426,23 @@ inline bool probeMovingYouTubeVideo(DecoderApi& api,NativePresenter& presenter,c
         bool audioFinished=!synchronizedAudio || audioClip.finish(ok);bool closed=decoder.close();ok=ok && audioFinished && closed && sink.displayed==target && sink.observer.nonblack;presenter.report(source.width,source.height);
         const auto& timing=decoder.results();log("youtube_motion_gate_wait us=%llu",(unsigned long long)decoder.gateWaitUs());log("youtube_motion_decode pictures=%llu calls=%llu total_us=%llu max_us=%llu over_16667us=%llu network_bytes_during_playback=%llu",(unsigned long long)timing.pictures,(unsigned long long)timing.calls,(unsigned long long)timing.totalUs,(unsigned long long)timing.maxUs,(unsigned long long)timing.over60,(unsigned long long)(reader.transferredBytes()-bufferedWire));
     }
-    if(streamVideo){bool stopped=stream.finish();bool released=stream.close();if(retryLowerResolution)*retryLowerResolution=*retryLowerResolution && stopped && released;ok=ok && stopped && released;}MediaSerializeAudioParser=oldSerialize;MediaFairAudioParser=oldFair;MediaSerializeVideoAudio=oldVideoGate;
+    if(streamVideo){bool stopped=stream.finish();bool released=stream.close();audioRestartSafe=audioRestartSafe && stopped && released;videoRefreshSafe=videoRefreshSafe && released;if(retryLowerResolution)*retryLowerResolution=*retryLowerResolution && stopped && released;ok=ok && stopped && released;}MediaSerializeAudioParser=oldSerialize;MediaFairAudioParser=oldFair;MediaSerializeVideoAudio=oldVideoGate;
     bool audioClosed=audioClip.close();bool clipClosed=clip.close();if(retryLowerResolution)*retryLowerResolution=*retryLowerResolution && audioClosed && clipClosed;ok=ok && audioClosed && clipClosed && (streamVideo || reader.transferredBytes()==bufferedWire);
     av_packet_free(&packet);avformat_close_input(&format);if(io){av_freep(&io->buffer);avio_context_free(&io);}else av_free(bytes);reader.cancel();reader.report();reader.close();bool rangeClosed=rangeCache.close();ok=ok && rangeClosed;if(retryLowerResolution)*retryLowerResolution=*retryLowerResolution && rangeClosed;
+    if(!ok && audioReadError && audioRestartSafe && audioClosed && clipClosed && rangeClosed &&
+       reader.healthy() && audioClip.capture.readError==AVERROR(ENOMEM)){
+        audioClip.preparedDecoder.reset();
+        audioClip.prepared.reset();
+        if(audioClip.audioRange.close())*audioReadError=audioClip.capture.readError;
+    }
+    if(videoDenial && interactive && !segmented && reader.videoRangeDenied()){
+        *videoDenial=VideoDenial::Forbidden;
+        if(videoRefreshSafe && audioClosed && clipClosed && rangeClosed && sink.displayed && sink.lastPts>=0){
+            audioClip.preparedDecoder.reset();
+            audioClip.prepared.reset();
+            if(audioClip.audioRange.close())*videoDenial=VideoDenial::CanRefresh;
+        }
+    }
     if(segmented && !ok){
         if(segmentInput.protectionStatus || audioClip.segmentInput.protectionStatus)
             NativePlaybackError="YouTube requires verification to deliver this video.";
@@ -449,7 +476,9 @@ inline bool probeYouTubeAudio(const YouTubeSelection& source,Log log,uint64_t (*
     log("youtube_audio_packet_budget packets=%u start_frame=%llu target_frames=%llu",packetBudget,(unsigned long long)(capture?capture->startFrame:0),(unsigned long long)target);
     for(unsigned i=0;ok && i<packetBudget && samples<target;++i){if(capture && capture->cancel){ok=false;break;}
         if(outputAudio){++MediaParserWaiters;pthread_mutex_lock(&MediaAudioParserMutex);--MediaParserWaiters;}
-        int readRc=av_read_frame(format,packet);if(capture)capture->wireBytes=reader.transferredBytes();if(outputAudio)pthread_mutex_unlock(&MediaAudioParserMutex);if(readRc<0){log("youtube_audio_failure stage=read rc=%d retained=%llu decoded=%llu",readRc,(unsigned long long)samples,(unsigned long long)decodedSamples);ok=false;break;}
+        int readRc=prepared?prepared->readPacket():av_read_frame(format,packet);if(capture)capture->wireBytes=reader.transferredBytes();if(outputAudio)pthread_mutex_unlock(&MediaAudioParserMutex);if(readRc<0){
+            if(capture && !capture->cancel && reader.healthy() && !reader.isSegmented())capture->readError=readRc;
+            log("youtube_audio_failure stage=read rc=%d retained=%llu decoded=%llu",readRc,(unsigned long long)samples,(unsigned long long)decodedSamples);ok=false;break;}
         if(packet->stream_index==track){int sent=avcodec_send_packet(codec,packet);ok=sent>=0;if(!ok)log("youtube_audio_failure stage=send rc=%d",sent);
             while(ok && samples<target){int rc=avcodec_receive_frame(codec,frame);if(rc==AVERROR(EAGAIN)||rc==AVERROR_EOF)break;if(rc<0){log("youtube_audio_failure stage=receive rc=%d",rc);ok=false;break;}decodedSamples+=frame->nb_samples;
                 if(alignSegmentAudio){
@@ -469,18 +498,14 @@ inline bool probeYouTubeAudio(const YouTubeSelection& source,Log log,uint64_t (*
     ok=ok && samples>=target && (!outputAudio || audioStarted);bool audioOk=!pcm || pcm->finish(ok);ok=ok && audioOk;
     if(!prepared){swr_free(&resampler);av_frame_free(&frame);av_packet_free(&packet);avcodec_free_context(&codec);avformat_close_input(&format);if(io){av_freep(&io->buffer);avio_context_free(&io);}else av_free(bytes);}reader.cancel();reader.report();
     if(outputAudio){MediaSerializeAudioParser=previousSerialize;MediaFairAudioParser=previousFair;}
+    if(prepared && prepared->directMp4){
+        const auto& stats=prepared->indexStats;
+        log("youtube_audio_index pooled=%u missed=%u failures=%u largest_request=%zu",
+            stats.pooled,stats.missed,stats.failures,stats.largest);
+    }
     log("youtube_audio_decode streaming_sink=%d retained_frames=%llu",capture && capture->sink,(unsigned long long)samples);
     log("youtube_audio_probe ok=%d decoded_samples=%llu retained_samples=%llu audio_output=%d start_seconds=%u levels_measured=%d peak=%u nonzero_samples=%llu",ok && reader.healthy(),(unsigned long long)decodedSamples,(unsigned long long)samples,outputAudio,outputAudio?10:0,measureLevels,peak,(unsigned long long)nonzero);return ok && reader.healthy();
 }
-struct PlaybackSourceCache {
-    YouTubeSelection entries[3];bool ready[3]{};
-    bool acquire(YouTubeSelection& selection,Log log,const char* videoId,unsigned ceiling,bool& reused,const std::string& playlistId={}){
-        unsigned slot=ceiling>1440?2:ceiling>1080?1:0;reused=ready[slot];
-        if(reused){selection=entries[slot];return true;}
-        if(!resolveYouTube(selection,log,videoId,ceiling,playlistId))return false;
-        entries[slot]=selection;ready[slot]=true;return true;
-    }
-};
 } // namespace pstube_native
 #ifndef PSTUBE_HTTP_HOST
 #include "native_jpeg.h"
@@ -585,6 +610,7 @@ inline bool probeRealYouTube(DecoderApi& api,NativePresenter& presenter,Log log,
     NativeBroadcast=smarttube::BroadcastState::Unknown;NativeHdrChanged=false;NativeHdrFailedForVideo=false;NativePlaybackCompleted=false;NativeHistoryPlaybackUrl.clear();NativeHistoryWatchUrl.clear();NativeHistoryPositionUs=0;NativeHistoryPlayedUs=0;char videoId[12];if(selectedVideoId){if(!validTestVideoId(selectedVideoId))return false;memcpy(videoId,selectedVideoId,12);}else if(!loadTestVideoId(videoId,log))return false;
     presenter.setParallelPresentation(true);presenter.setPrepareBeforeDeadline(true);presenter.setMotionReference(baseline,false);presenter.setFilteredScaling(false);
     bool ok=true;
+    AudioReadRecovery audioRecovery;
     int64_t position=startPosition;unsigned interactiveHeight=startHeight;bool finished=false,recoveredDecode=false;PlaybackSourceCache sources;int previousSlot=-1;
 #ifndef PSTUBE_HTTP_HOST
     std::string formatSwitchMaster;YouTubeSelection formatSwitchSource;
@@ -747,9 +773,7 @@ inline bool probeRealYouTube(DecoderApi& api,NativePresenter& presenter,Log log,
         for(const auto& track:selection.fileTracks){
             NativeFormats.add(track.format);
             if(track.format==NativeFormats.choice){
-                selection.videoUrl=track.url;selection.videoBytes=track.bytes;selection.videoItag=track.format.id;
-                selection.width=track.format.width;selection.height=track.format.height;
-                selection.fps=track.format.milliFps/1000;selection.hdr10=track.hdr;
+                selectFileTrack(selection,track);
             }
         }
         if(!NativeFormats.choice.automatic() && std::find(NativeFormats.rows.begin(),NativeFormats.rows.end(),NativeFormats.choice)==NativeFormats.rows.end())
@@ -759,13 +783,36 @@ inline bool probeRealYouTube(DecoderApi& api,NativePresenter& presenter,Log log,
 #ifndef PSTUBE_HTTP_HOST
         updateNativeStoryboard(selection);presenter.configurePlayerUi(pass>=2,requested,selection.height,selection.fps,seconds);
 #endif
-        bool stopped=false,retryLower=false,mediaEnded=false;int64_t restart=-1,lastPresented=-1;int action=0;
-        if(ok)ok=probeMovingYouTubeVideo(api,presenter,selection,log,clockUs,requested,true,seconds,true,true,0,true,false,pass==1,0,true,true,0,&stopped,false,pass>=2,&restart,&action,&lastPresented,&retryLower,nullptr,&mediaEnded);
+        VideoDenial videoDenial=VideoDenial::None;
+        bool stopped=false,retryLower=false,mediaEnded=false;int64_t restart=-1,lastPresented=-1;int action=0,audioReadError=0;
+        if(ok)ok=probeMovingYouTubeVideo(api,presenter,selection,log,clockUs,requested,true,seconds,true,true,0,true,false,pass==1,0,true,true,0,&stopped,false,pass>=2,&restart,&action,&lastPresented,&retryLower,nullptr,&mediaEnded,&audioReadError,&videoDenial);
         bool arenaClosed=!pass || arena.close();ok=arenaClosed && ok;
         if(resumePosition && lastPresented>=0)*resumePosition=mediaEnded?0:lastPresented;
 #ifndef PSTUBE_HTTP_HOST
         if(ok && mediaEnded)NativePlaybackCompleted=true;
 #endif
+        if(!baseline && !ok && videoDenial!=VideoDenial::None){
+            if(pass+1<256 && sources.requestRefresh(videoDenial,selection,stopped,arenaClosed,lastPresented,position)){
+                previousSlot=-1;
+                NativePlaybackError.clear();
+                log("youtube_direct_refresh status=403 attempt=1 resume_us=%lld height=%d",(long long)position,selection.height);
+                ok=true;
+                continue;
+            }
+            log("youtube_direct_refresh status=403 result=stopped used=%d",sources.refreshUsed);
+            NativePlaybackError="YouTube refused the video stream (HTTP 403). Try again later.";
+            break;
+        }
+        if(!baseline && !ok && pass+1<256 && audioReadError==AVERROR(ENOMEM)){
+            if(audioRecovery.take(audioReadError,stopped,arenaClosed,lastPresented,position)){
+                log("youtube_audio_read_restart reason=memory position_us=%lld cached_source=1",(long long)position);
+                NativePlaybackError.clear();
+                ok=true;
+                continue;
+            }
+            NativePlaybackError="Audio ran out of memory. Resume the video to try again.";
+            break;
+        }
         if(pass>=2 && !ok && arenaClosed && !NativeFormats.choice.automatic()){
             NativeFormats.fallback("Selected format stopped. Using Automatic.");
             position=lastPresented>=0?lastPresented:requested;ok=true;continue;

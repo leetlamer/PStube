@@ -5,6 +5,7 @@ extern "C" {
 }
 #include "native_tls.h"
 #include <atomic>
+#include <algorithm>
 #include <limits.h>
 namespace pstube_native {
 class HttpRangeReader {
@@ -15,6 +16,7 @@ class HttpRangeReader {
     std::atomic<bool>* externalStop=nullptr;CURL* connection=nullptr;Log log;uint64_t length,position=0,cacheAt=0;size_t cached=0,received=0;
     uint8_t* externalCache=nullptr;uint8_t* cache=nullptr;bool https=false;char redirect[8192]{},url[8192]{},caPath[256]{},agent[1024]{};std::atomic<bool> cancelled{false};bool failed=false,rangeSeen=false,lengthSeen=false;
     bool checksumEnabled=false,checksumSequential=true;uint32_t checksum=0xffffffffu,expectedChecksum=0;uint64_t checksumPosition=0;
+    bool exhaustedForbidden=false;
     unsigned maxRecoveryRetries=0;uint64_t recoveryRetries=0,recoveredRanges=0;
     uint64_t byteBudget=0;uint64_t actualFirst=0,actualLast=0,actualTotal=0;unsigned headerError=0;
     uint64_t requestAt=0,requestEnd=0,requests=0,wireBytes=0,delivered=0,seeks=0,hits=0;long response=0;
@@ -64,7 +66,12 @@ class HttpRangeReader {
         break;}
 
         bool ok=rc==CURLE_OK && response==206 && rangeSeen && lengthSeen && received==requestEnd-requestAt+1;
-        if(!ok){if(!cancelled)failed=true;log("range_fetch_error rc=%d status=%ld first=%llu last=%llu received=%zu cancelled=%d range_seen=%d length_seen=%d header_error=%u actual_first=%llu actual_last=%llu actual_total=%llu expected_total=%llu",static_cast<int>(rc),response,(unsigned long long)requestAt,(unsigned long long)requestEnd,received,cancelled.load(),rangeSeen,lengthSeen,headerError,(unsigned long long)actualFirst,(unsigned long long)actualLast,(unsigned long long)actualTotal,(unsigned long long)length);return false;}
+        if(!ok){
+            if(!cancelled){
+                failed=true;
+                exhaustedForbidden=https && response==403 && !received && maxRecoveryRetries && retries==maxRecoveryRetries;
+            }
+            log("range_fetch_error rc=%d status=%ld first=%llu last=%llu received=%zu cancelled=%d range_seen=%d length_seen=%d header_error=%u actual_first=%llu actual_last=%llu actual_total=%llu expected_total=%llu",static_cast<int>(rc),response,(unsigned long long)requestAt,(unsigned long long)requestEnd,received,cancelled.load(),rangeSeen,lengthSeen,headerError,(unsigned long long)actualFirst,(unsigned long long)actualLast,(unsigned long long)actualTotal,(unsigned long long)length);return false;}
         if(retries){++recoveredRanges;log("range_recovery_success retries=%u first=%llu",retries,(unsigned long long)requestAt);}
         cacheAt=requestAt;cached=received;return true;
     }
@@ -84,6 +91,12 @@ public:
     bool setCancellationFlag(std::atomic<bool>* flag){if(requests)return false;externalStop=flag;return true;}
     void attachSegmentReader(void* context,SegmentRead read){segmentContext=context;segmentRead=read;}
     bool isSegmented()const{return segmentRead!=nullptr;}
+    size_t peekPrefix(uint8_t* output,size_t capacity)const{
+        if(!output || !cache || position || cacheAt || failed || cancelled || segmentRead)return 0;
+        const size_t count=std::min(capacity,cached);
+        memcpy(output,cache,count);
+        return count;
+    }
     void cancel(){cancelled=true;}
     static void cancelInput(void* p){static_cast<HttpRangeReader*>(p)->cancel();}
     int read(uint8_t* output,int amount){if(externalStop && externalStop->load())cancelled=true;if(amount<=0)return AVERROR(EINVAL);if(cancelled)return AVERROR_EXIT;if(failed)return AVERROR(EIO);if(segmentRead){
@@ -110,6 +123,8 @@ public:
     bool checksumOkay()const{return !checksumEnabled || (checksumSequential && checksumPosition==length && (checksum^0xffffffffu)==expectedChecksum);}
     bool complete()const{return !failed && position==length && checksumOkay();}
     bool healthy()const{return !failed;}
+    // Query after the producer has joined. Shutdown itself sets cancelled.
+    bool videoRangeDenied()const{return exhaustedForbidden;}
     void report(){log("range_fetch_timing window_bytes=%zu total_us=%llu max_us=%llu over_100ms=%llu",windowBytes,(unsigned long long)fetchUs,(unsigned long long)maxFetchUs,(unsigned long long)slowFetches);log("range_recovery_result limit=%u retries=%llu recovered_ranges=%llu",maxRecoveryRetries,(unsigned long long)recoveryRetries,(unsigned long long)recoveredRanges);if(checksumEnabled)log("range_sequential_crc ok=%d bytes=%llu crc32=%08x expected=%08x",checksumOkay(),(unsigned long long)checksumPosition,checksum^0xffffffffu,expectedChecksum);log("range_reader_result ok=%d cancelled=%d requests=%llu wire_bytes=%llu delivered_bytes=%llu seeks=%llu cache_hits=%llu cache_capacity=%zu source_bytes=%llu",!failed,cancelled.load(),(unsigned long long)requests,(unsigned long long)wireBytes,(unsigned long long)delivered,(unsigned long long)seeks,(unsigned long long)hits,windowBytes,(unsigned long long)length);}
     static int avRead(void* p,uint8_t* bytes,int n){return static_cast<HttpRangeReader*>(p)->read(bytes,n);}
     static int64_t avSeek(void* p,int64_t offset,int whence){return static_cast<HttpRangeReader*>(p)->seek(offset,whence);}

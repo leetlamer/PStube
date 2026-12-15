@@ -50,16 +50,23 @@ public:
         NativePreviewRequest request(log);std::string failedUrl,pendingUrl;uint64_t pendingSince=0;
         unsigned index=UINT32_MAX;std::string readyUrl;std::shared_ptr<smarttube::Image> image;
         auto storage=std::make_shared<DirectVideoRangeCache>(api,log);bool imageStorage=storage->open(524288);
-        uint32_t previous=0;if(!controls.readMenu(previous))return -1;uint64_t now=clockUs(),lastInput=now,lastDraw=0,heldSince=now,repeatAt=now+400000;uint32_t heldTrigger=previous&(PS5_PAD_BUTTON_L2|PS5_PAD_BUTTON_R2);int result=0;
+        uint32_t previous=0;if(!controls.readMenu(previous))return -1;uint64_t now=clockUs(),lastDraw=0,heldSince=now,repeatAt=now+400000;uint32_t heldTrigger=previous&(PS5_PAD_BUTTON_L2|PS5_PAD_BUTTON_R2);int result=0;
+        SeekDelay delay(now,previous!=0);
         log("native_seek_ui begin=1 fast=%d storyboard=%d position_us=%lld",fast,storyboard.valid(),(long long)cursor.position);
-        for(;;){now=clockUs();uint32_t buttons=0;if(!controls.readMenu(buttons)){result=-1;break;}uint32_t pressed=buttons&~previous;previous=buttons;if(buttons)lastInput=now;
+        for(;;){now=clockUs();uint32_t buttons=0;if(!controls.readMenu(buttons)){result=-1;break;}uint32_t pressed=buttons&~previous;previous=buttons;
             if(pressed&PS5_PAD_BUTTON_OPTIONS){result=1;break;}if(pressed&PS5_PAD_BUTTON_CIRCLE)break;
-            if((pressed&PS5_PAD_BUTTON_CROSS) || nativeSeekIdleReady(now,lastInput,buttons)){log("native_seek_commit automatic=%d",!(pressed&PS5_PAD_BUTTON_CROSS));NativeSeekDestination=cursor.position;result=cursor.position>=presenter.playerPosition()?2:3;break;}
+            const unsigned countdown=delay.update(now,buttons!=0);
+            if((pressed&PS5_PAD_BUTTON_CROSS) || countdown==0){
+                log("native_seek_commit automatic=%d idle_ms=%llu",countdown==0,(unsigned long long)((now-delay.lastInput)/1000));
+                NativeSeekDestination=cursor.position;
+                result=cursor.position>=presenter.playerPosition()?2:3;
+                break;
+            }
             if(pressed&(PS5_PAD_BUTTON_LEFT|PS5_PAD_BUTTON_RIGHT))cursor.move((pressed&PS5_PAD_BUTTON_RIGHT)!=0,false);
             if(pressed&(PS5_PAD_BUTTON_L2|PS5_PAD_BUTTON_R2))cursor.move((pressed&PS5_PAD_BUTTON_R2)!=0,true);
             uint32_t trigger=buttons&(PS5_PAD_BUTTON_L2|PS5_PAD_BUTTON_R2);
             if(trigger!=heldTrigger){heldTrigger=trigger;heldSince=now;repeatAt=now+400000;}
-            if(trigger && now>=repeatAt){cursor.move((trigger&PS5_PAD_BUTTON_R2)!=0,true,now-heldSince>2000000);repeatAt=now+250000;lastInput=now;}
+            if(trigger && now>=repeatAt){cursor.move((trigger&PS5_PAD_BUTTON_R2)!=0,true,now-heldSince>2000000);repeatAt=now+250000;}
             auto frame=storyboard.at(double(cursor.position)/1000000);
             // Fetch only the settled cursor's sheet; cancel stale work on movement.
             if(pendingUrl!=frame.url){request.finish();pendingUrl=frame.url;pendingSince=now;}
@@ -81,8 +88,8 @@ public:
                         image=std::make_shared<smarttube::Image>();image->width=480;image->height=270;image->externalPixels=pixels;image->externalCount=480*270;image->storageOwner=storage;}
                 }readyUrl=frame.url;index=frame.index;log("native_seek_preview ready=%d index=%u cell_width=%u cached_rgb=1",image!=nullptr,index,storyboard.width);
             }
-            if(now-lastDraw>=50000 || pressed){bool show=image && readyUrl==frame.url && index==frame.index;if(!restore(saved) || !presenter.showSeekPreview(cursor.position,show?image.get():nullptr,storyboard.valid()?(failedUrl==frame.url?"Preview unavailable — full video seeking available":"Loading preview…"):"Preview unavailable — full video seeking available",frame.index*storyboard.interval/1000)){result=-1;break;}lastDraw=now;}
-            if(now-lastInput>120000000)break;sceKernelUsleep(5000);
+            if(now-lastDraw>=50000 || pressed){bool show=image && readyUrl==frame.url && index==frame.index;if(!restore(saved) || !presenter.showSeekPreview(cursor.position,show?image.get():nullptr,storyboard.valid()?(failedUrl==frame.url?"Preview unavailable — full video seeking available":"Loading preview…"):"Preview unavailable — full video seeking available",frame.index*storyboard.interval/1000,delay.held?0:countdown)){result=-1;break;}lastDraw=now;}
+            sceKernelUsleep(5000);
         }
         if(result==2 || result==3)presenter.setPlayerTime(cursor.position);presenter.markUiHold();bool restored=restore(saved) && presenter.showPlayerUi(paused);log("native_seek_ui end=1 action=%d position_us=%lld restored=%d",result,(long long)cursor.position,restored);return restored?result:-1;
     }

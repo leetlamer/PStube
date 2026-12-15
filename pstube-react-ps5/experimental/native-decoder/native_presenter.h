@@ -287,7 +287,7 @@ public:
         return true;
     }
     bool showTransportMenu(int focus){if(!betaCanvas || !linear)return false;betaTransportFocus=focus;overlay.show(clockUs(),overlay.paused);restorePanelBackground();const bool bands=canCompositeTransportBands();drawBetaPlayerUi(focus,true,bands);drawBetaSidePanel();unsigned index=serial%2;tilePresentation(index,true,bands);return flip(index);}
-    bool showSeekPreview(int64_t position,const smarttube::Image* image,const char* status,unsigned previewSeconds){if(!betaCanvas || !linear)return false;
+    bool showSeekPreview(int64_t position,const smarttube::Image* image,const char* status,unsigned previewSeconds,unsigned autoSeconds){if(!betaCanvas || !linear)return false;
         drawBetaPlayerUi(-1);
         int cursor=nativeTimelineWidth(position,betaDuration);
         probe::rect(linear,60+cursor-3,865,6,18,nativeUiPixel(0xffeef6ff),Width,Height);
@@ -295,7 +295,14 @@ public:
         if(image && image->width>0 && image->height>0 && image->pixelCount()>=size_t(image->width)*image->height){const uint32_t* source=image->data();for(unsigned y=0;y<180;++y)for(unsigned x=0;x<320;++x){size_t sy=size_t(y)*image->height/180,sx=size_t(x)*image->width/320;linear[size_t(572+y)*Width+800+x]=nativeUiPixel(source[sy*image->width+sx]);}}
         else PlayerOverlay::text(linear,808,644,"PREVIEW LOADING",2,Width,Height);
         char text[128];unsigned seconds=unsigned(std::max<int64_t>(0,position)/1000000);snprintf(text,sizeof(text),"SEEK TO %u:%02u   PREVIEW %u:%02u",seconds/60,seconds%60,previewSeconds/60,previewSeconds%60);probe::rect(linear,600,756,720,26,nativeUiPixel(0xff080f18),Width,Height);int timingX=960-int(std::min<size_t>(strlen(text),60))*6;PlayerOverlay::clippedText(linear,timingX,762,text,2,720,Width,Height);
-        probe::rect(linear,600,540,720,26,nativeUiPixel(0xff080f18),Width,Height);if(!image && status)PlayerOverlay::clippedText(linear,612,546,status,2,696,Width,Height);
+        if(!image && status){
+            probe::rect(linear,600,512,720,26,nativeUiPixel(0xff080f18),Width,Height);
+            PlayerOverlay::clippedText(linear,612,518,status,2,696,Width,Height);
+        }
+        if(autoSeconds)snprintf(text,sizeof(text),"X SEEK NOW   O CANCEL   AUTO IN %uS",autoSeconds);
+        else snprintf(text,sizeof(text),"X SEEK NOW   O CANCEL");
+        probe::rect(linear,600,540,720,26,nativeUiPixel(0xff080f18),Width,Height);
+        PlayerOverlay::clippedText(linear,960-int(strlen(text))*6,546,text,2,720,Width,Height);
         unsigned index=serial%2;tilePresentation(index);return flip(index);}
     bool showQualityMenu(unsigned selected){if(!betaCanvas || !linear)return false;materializeUiSample();betaCanvas->surface({linear,Width,Height,Width});drawNativeQualityView(*betaCanvas,selected);for(unsigned y=0;y<Height;++y)for(unsigned x=1260;x<Width;++x)linear[size_t(y)*Width+x]=nativeUiPixel(linear[size_t(y)*Width+x]);unsigned index=serial%2;tilePresentation(index);return flip(index);}
     void bindBetaUi(smarttube::Canvas* canvas){betaCanvas=canvas;}
