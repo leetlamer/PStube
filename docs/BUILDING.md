@@ -1,13 +1,15 @@
-# Building PStube 2.0.0
+# Building PStube 2.1.0
 
-The 2.0.0 app lives in `pstube-react-ps5/`. Build on macOS with the native toolchain described below. Use the 2.0.0 source/relink archive for additional pinned dependencies and link inputs. Extract the PS5 React and Embedded React ZIPs and QuickJS tarball under `reference/`; keep the original archives in `reference/archives/`. Dependencies and checksums are listed in `pstube-react-ps5/dependencies.json`.
+The 2.1.0 app lives in `pstube-react-ps5/`. Build on macOS with the native toolchain described below. Use the 2.1.0 source/relink archive for additional pinned dependencies and link inputs. Extract the PS5 React and Embedded React ZIPs and QuickJS tarball under `reference/`. Keep the original archives in `reference/archives/`. The source/relink archive includes the four MediaServiceCore files used to build the client profiles. For a Git checkout or to run the tests with upstream fixtures, extract [MediaServiceCore db543d4](https://github.com/yuliskov/MediaServiceCore/archive/db543d4d5d639cbf3084e3870b0dac6e4e2524a1.zip) into `reference/MediaServiceCore-db543d4d5d639cbf3084e3870b0dac6e4e2524a1/`. Dependencies and checksums are listed in `pstube-react-ps5/dependencies.json`.
 
 ```sh
 python3 pstube-react-ps5/scripts/build.py
 python3 pstube-react-ps5/scripts/package.py
 ```
 
-The installable file is `pstube-react-ps5/dist/PStube-2.0.0-PS5.zip`.
+The installable file is `pstube-react-ps5/dist/PStube-2.1.0-PS5.zip`.
+
+The `pstube-react-ps5/build/release-2.1.0/` folder in the source/relink archive includes the matching object files and link manifest. Replace `$WORKSPACE` in manifest paths with the extracted workspace. Use the SDK and linker layout below. Run `sh pstube-react-ps5/scripts/test-smarttube.sh` to check the generated profiles, storage and resolver.
 
 ## Historical 1.2.0 build
 

@@ -1,10 +1,11 @@
-# Installing PStube 2.0.0
+# Installing PStube 2.1.0
 
-Download **PStube-2.0.0-PS5.zip**, close PStube, and extract the included `homebrew/PPSA99922` folder into `/data/homebrew/` with your compatible native PS5 loader. Open **PStube v.2.0.0** from the home screen. A compatible homebrew-enabled PS5 and native loader are required. The app launches without OnionHEN or websrv.
+Close PStube and download [PStube-2.1.0-PS5.zip](https://github.com/leetlamer/PStube/releases/download/v2.1.0/PStube-2.1.0-PS5.zip). Extract the included `homebrew/PPSA99922` folder into `/data/homebrew/`, merging with the existing title. Launch **PStube v.2.1.0** with a compatible native PS5 homebrew loader.
 
-- **Coming from 1.2.0?** Version 2.0.0 has a separate title ID and can sit beside 1.2.0. Pair your account in the new app.
-- **Coming from a React release candidate?** Install over `PPSA99922` to keep saved accounts, settings and searches.
-- **For developers:** the repository includes the React UI and native player source. The source/relink download includes additional build materials. Use **SHA256SUMS** to verify the downloads.
+This release stores settings, cached images and metadata inside `/data/homebrew/PPSA99922/`. If you are upgrading from 2.0.0, you may need to sign in again. See the [app guide](../pstube-react-ps5/README.md) for settings migration. To remove the old cache, close PStube first. Version 2.0.0 used `/data/pstube-react-native-icons` and `/data/pstube-react-metadata`. Leave the new app folder and its settings in place.
+
+- Fixed an issue that caused PStube to repeatedly ask you to verify your login.
+- Moved the cache and metadata inside the PStube app folder. If you have trouble deleting the old `pstube-react-native-icons` and `pstube-react-metadata` folders from your homebrew setup, launch `PS5Upload.elf` from Payload Manager to run PS5Upload Minion. Set permissions on **only those two old folders** to `777`, then delete them. Sorry about that!
 
 ## Archived instructions for the 1.x app
 
