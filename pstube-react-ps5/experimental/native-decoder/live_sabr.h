@@ -16,6 +16,21 @@ struct SabrPosition {
     uint64_t start=0,duration=0,sequence=0;
     bool valid=false;
 };
+// A successful live response can arrive before the encoder publishes its next segment.
+struct SabrLiveWait {
+    uint64_t firstEmptyMs=0;
+    bool waiting=false;
+    bool next(bool advanced,uint64_t nowMs,uint64_t segmentMs,uint64_t backoffMs,uint64_t& delayMs){
+        delayMs=backoffMs;
+        if(advanced){waiting=false;return true;}
+        const uint64_t span=std::clamp<uint64_t>(segmentMs?segmentMs:5000,1000,10000);
+        if(!waiting){waiting=true;firstEmptyMs=nowMs;}
+        const uint64_t elapsed=nowMs-firstEmptyMs;
+        const uint64_t budget=std::max<uint64_t>(15000,3*span);
+        delayMs=backoffMs?backoffMs:span/4;
+        return elapsed<budget && delayMs<=budget-elapsed;
+    }
+};
 inline std::string sabrRequestUrl(std::string url,uint64_t number){
     if(!nativeGoogleMediaOrigin(url) || url.size()>16384 || url.find_first_of("#\r\n\\")!=std::string::npos)return {};
     auto query=url.find('?');
@@ -59,18 +74,22 @@ inline std::string sabrFormat(unsigned itag,const std::string& modified,const st
     if(!tags.empty() && tags.size()<2048)sabrBytes(out,3,tags);
     return out;
 }
-inline std::string sabrRequest(const SabrTrack& track,bool probe,uint64_t time,const SabrPosition& last,const std::string& cookie){
+inline std::string sabrRequest(const SabrTrack& track,bool probe,uint64_t time,const SabrPosition& last,const std::string& cookie,bool audioOnly=false,const SabrPosition* first=nullptr,bool initialized=false){
     std::string out,state,client,context;
     sabrNumber(state,68,0);sabrVar(state,35*8+5);state.append("\0\0\x80\x3f",4);
-    sabrNumber(state,28,time);sabrNumber(state,22,0);sabrNumber(state,23,probe?track.audioBitrate:track.bitrate);
-    sabrNumber(state,46,0);sabrNumber(state,40,probe?1:2);
-    if(!probe){sabrNumber(state,16,track.height);sabrNumber(state,21,track.height);}
+    sabrNumber(state,28,time);sabrNumber(state,22,0);sabrNumber(state,23,probe || audioOnly?track.audioBitrate:track.bitrate);
+    sabrNumber(state,46,0);sabrNumber(state,40,probe || audioOnly?1:2);
+    if(!probe && !audioOnly){sabrNumber(state,16,track.height);sabrNumber(state,21,track.height);}
     sabrBytes(out,1,state);
+    const auto& format=audioOnly?track.audio:track.video;
+    if(initialized || last.valid)sabrBytes(out,2,format);
     if(last.valid){
-        std::string range;sabrBytes(range,1,track.video);sabrNumber(range,2,last.start);sabrNumber(range,3,last.duration);
-        sabrNumber(range,4,last.sequence);sabrNumber(range,5,last.sequence);
-        std::string ticks;sabrNumber(ticks,1,last.start);sabrNumber(ticks,2,last.duration);sabrNumber(ticks,3,1000);
-        sabrBytes(range,6,ticks);sabrBytes(out,2,track.video);sabrBytes(out,3,range);
+        const auto& begin=first && first->valid?*first:last;
+        const auto bufferedMs=last.start+last.duration-begin.start;
+        std::string range;sabrBytes(range,1,format);sabrNumber(range,2,begin.start);sabrNumber(range,3,bufferedMs);
+        sabrNumber(range,4,begin.sequence);sabrNumber(range,5,last.sequence);
+        std::string ticks;sabrNumber(ticks,1,begin.start);sabrNumber(ticks,2,bufferedMs);sabrNumber(ticks,3,1000);
+        sabrBytes(range,6,ticks);sabrBytes(out,3,range);
     }
     sabrBytes(out,5,track.config);sabrBytes(out,16,track.audio);sabrBytes(out,17,track.video);
     sabrNumber(client,16,track.client);sabrBytes(client,17,track.version);sabrBytes(context,1,client);
@@ -116,13 +135,56 @@ struct SabrFields {
     uint64_t number(unsigned id,uint64_t fallback=0)const{for(auto& f:fields)if(f.id==id)return f.n;return fallback;}
     std::string_view blob(unsigned id)const{for(auto& f:fields)if(f.id==id)return f.bytes;return {};}
 };
+// Inspect an already received response for the test log. Keep counts only.
+struct SabrMediaEvidence {
+    unsigned audioHeaders=0,videoHeaders=0,videoInitHeaders=0,completeVideoSegments=0;
+    uint64_t videoBytes=0;
+    bool inspect(std::string_view body,const SabrTrack& track){
+        struct Header {uint32_t id;bool video;uint64_t expected,received;};
+        std::vector<Header> open;
+        unsigned parts=0;
+        while(!body.empty()){
+            uint32_t type=0,size=0;
+            if(++parts>8192 || !sabrUmpVar(body,type) || !sabrUmpVar(body,size) || size>body.size())return false;
+            auto payload=body.substr(0,size);body.remove_prefix(size);
+            if(type!=20 && type!=21 && type!=22)continue;
+            uint32_t id=0;
+            if(type==20){
+                SabrFields h,format;
+                if(size>65536 || !h.parse(payload) || !format.parse(h.blob(13)) || h.number(1,UINT64_MAX)>UINT32_MAX)return false;
+                id=uint32_t(h.number(1));
+                if(open.size()>=64 || std::any_of(open.begin(),open.end(),[&](const Header& item){return item.id==id;}))return false;
+                bool same=h.blob(2).empty() || h.blob(2)==track.videoId;
+                auto itag=format.number(1,h.number(3));
+                bool video=same && itag==track.itag && track.itag!=0;
+                bool init=h.number(8)!=0;
+                if(video){if(init)++videoInitHeaders;else ++videoHeaders;}
+                if(same && itag==track.audioItag && track.audioItag)++audioHeaders;
+                open.push_back({id,video && !init,h.number(14),0});
+                continue;
+            }
+            if(!sabrUmpVar(payload,id))return false;
+            auto found=std::find_if(open.begin(),open.end(),[&](const Header& item){return item.id==id;});
+            if(found==open.end())return false;
+            if(type==21){
+                found->received+=payload.size();
+                if(found->video)videoBytes+=payload.size();
+            }else{
+                if(found->expected && found->received!=found->expected)return false;
+                if(found->video && found->received)++completeVideoSegments;
+                open.erase(found);
+            }
+        }
+        return open.empty();
+    }
+};
 struct SabrSegment {
     uint32_t header=0;bool init=false,ended=false,wanted=false;
     uint64_t size=0,expected=0;SabrPosition pos;
     std::vector<std::string_view> chunks;
 };
 struct SabrReply {
-    uint64_t head=0,backoff=0;unsigned failurePart=0,protectionStatus=0,serverRetries=0;bool endOfTrack=false;
+    uint64_t head=0,backoff=0,lastVodSequence=UINT64_MAX;unsigned failurePart=0,protectionStatus=0,serverRetries=0;bool endOfTrack=false;
     unsigned mediaHeaders=0,mediaParts=0,firstHeaderItag=0;
     bool firstHeaderInit=false;
     bool retryLimitPresent=false;
@@ -130,7 +192,7 @@ struct SabrReply {
     bool mayRetryProtection(unsigned retries)const{
         return failurePart==58 && protectionStatus==2 && retries<std::min(2u,serverRetries);
     }
-    bool parse(std::string_view body,const SabrTrack& track,bool headOnly=false){
+    bool parse(std::string_view body,const SabrTrack& track,bool headOnly=false,bool audioOnly=false,bool onDemand=false){
         unsigned parts=0;
         while(!body.empty()){
             uint32_t type,size;if(++parts>8192 || !sabrUmpVar(body,type) || !sabrUmpVar(body,size) || size>body.size())return false;
@@ -151,6 +213,16 @@ struct SabrReply {
                 if(at==segments.rend())return false;
                 if(type==22){at->ended=true;if(at->wanted && at->expected && at->size!=at->expected)return false;}
                 else if(at->wanted){at->size+=payload.size();at->chunks.push_back(payload);}
+                continue;
+            }
+            if(type==42 && onDemand){
+                SabrFields metadata,format;
+                if(size>65536 || !metadata.parse(payload) || !format.parse(metadata.blob(2)))return false;
+                if(format.number(1)==(audioOnly?track.audioItag:track.itag) &&
+                   (metadata.blob(1).empty() || metadata.blob(1)==track.videoId)){
+                    auto end=metadata.number(4,UINT64_MAX);
+                    if(end<=INT32_MAX)lastVodSequence=end;
+                }
                 continue;
             }
             if(type==62){endOfTrack=true;continue;}
@@ -174,7 +246,7 @@ struct SabrReply {
                 if(segments.size()>=64 || f.number(1,UINT64_MAX)>UINT32_MAX)return false;
                 SabrFields format,timing;if(!format.parse(f.blob(13)) || !timing.parse(f.blob(15)))return false;
                 SabrSegment s;s.header=uint32_t(f.number(1));s.init=f.number(8)!=0;
-                s.wanted=format.number(1,f.number(3))==track.itag && (f.blob(2).empty() || f.blob(2)==track.videoId);
+                s.wanted=format.number(1,f.number(3))==(audioOnly?track.audioItag:track.itag) && (f.blob(2).empty() || f.blob(2)==track.videoId);
                 if(s.wanted && f.number(7))return false;
                 s.expected=f.number(14);auto scale=timing.number(3);
                 auto ms=[&](unsigned field){auto ticks=timing.number(field);return scale && ticks<=UINT64_MAX/1000?ticks*1000/scale:0;};

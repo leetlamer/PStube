@@ -1,6 +1,7 @@
 #pragma once
 #include "../../src/shared/app_ui.h"
 #include <cstring>
+#include "../../src/shared/photo_sampling.h"
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/pixfmt.h>
@@ -42,10 +43,27 @@ inline std::shared_ptr<smarttube::Image> decodeNativeJpeg(const char* bytes,size
     if(region.w || region.h){if(region.x<0 || region.y<0 || region.w<=0 || region.h<=0 || region.w>f.width || region.h>f.height || region.x>f.width-region.w || region.y>f.height-region.h)return {};cropX=region.x;cropY=region.y;cropWidth=region.w;cropHeight=region.h;}
     const smarttube::Rect fit{0,0,int(outputWidth),int(outputHeight)};
     auto clamp=[](int v){return static_cast<uint32_t>(v<0?0:v>255?255:v);};
-    for(int y=0;y<fit.h;++y)for(int x=0;x<fit.w;++x){int px=cropX+x*cropWidth/fit.w,py=cropY+y*cropHeight/fit.h;int luma=f.data[0][size_t(py)*f.linesize[0]+px],u=0,v=0;
-        if(!gray){u=int(f.data[1][size_t(py>>sy)*f.linesize[1]+(px>>sx)])-128;v=int(f.data[2][size_t(py>>sy)*f.linesize[2]+(px>>sx)])-128;}
-        uint32_t r=clamp(luma+(91881*v)/65536),g=clamp(luma-(22554*u+46802*v)/65536),b=clamp(luma+(116130*u)/65536);
-        output[size_t(fit.y+y)*outputWidth+fit.x+x]=0xff000000u|(r<<16)|(g<<8)|b;
+    smarttube::PhotoTap columns[1280];
+    for(int x=0;x<fit.w;++x)columns[x]=smarttube::photoTap(x,fit.w,cropWidth);
+    for(int y=0;y<fit.h;++y){
+        const auto row=smarttube::photoTap(y,fit.h,cropHeight);
+        const int top=cropY+row.first,bottom=cropY+row.second;
+        const auto* upper=f.data[0]+size_t(top)*f.linesize[0];
+        const auto* lower=f.data[0]+size_t(bottom)*f.linesize[0];
+        for(int x=0;x<fit.w;++x){
+            const auto col=columns[x];
+            const int left=cropX+col.first,right=cropX+col.second;
+            unsigned topLuma=upper[left]*(256-col.fraction)+upper[right]*col.fraction;
+            unsigned bottomLuma=lower[left]*(256-col.fraction)+lower[right]*col.fraction;
+            int luma=int((topLuma*(256-row.fraction)+bottomLuma*row.fraction+32768)>>16),u=0,v=0;
+            if(!gray){
+                const int cx=(col.fraction<128?left:right)>>sx,cy=(row.fraction<128?top:bottom)>>sy;
+                u=int(f.data[1][size_t(cy)*f.linesize[1]+cx])-128;
+                v=int(f.data[2][size_t(cy)*f.linesize[2]+cx])-128;
+            }
+            uint32_t r=clamp(luma+(91881*v)/65536),g=clamp(luma-(22554*u+46802*v)/65536),b=clamp(luma+(116130*u)/65536);
+            output[size_t(y)*outputWidth+x]=0xff000000u|(r<<16)|(g<<8)|b;
+        }
     }
     if(log)log("native_jpeg_rgb_done=1");return image;
 }

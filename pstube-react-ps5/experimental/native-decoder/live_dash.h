@@ -40,7 +40,7 @@ inline std::string dashNumberedUrl(std::string media,const std::string& number){
 class LiveDashManifest {
     struct Scope {
         int parent=-1;
-        std::string type,base,media,init,id,codec,mime,width,height,fps,duration,timescale;
+        std::string type,base,media,init,id,codec,mime,width,height,fps,duration,timescale,bandwidth;
         bool excluded=false;
     };
     enum Element{Other,Container,Base,Template};
@@ -69,7 +69,7 @@ class LiveDashManifest {
             if(tag=="Period")++self.periods;
             Scope s;s.parent=parent.owner;s.type=std::string(tag);
             s.id=attribute(attrs,"id");s.codec=attribute(attrs,"codecs");s.mime=attribute(attrs,"mimeType");
-            s.width=attribute(attrs,"width");s.height=attribute(attrs,"height");s.fps=attribute(attrs,"frameRate");
+            s.bandwidth=attribute(attrs,"bandwidth");s.width=attribute(attrs,"width");s.height=attribute(attrs,"height");s.fps=attribute(attrs,"frameRate");
             next={Container,int(self.scopes.size())};self.scopes.push_back(std::move(s));
         }else if(parent.kind==Container){
             auto& s=self.scopes[parent.owner];
@@ -123,7 +123,7 @@ class LiveDashManifest {
     }
 public:
     static constexpr size_t Limit=1024*1024;
-    bool select(const std::string& xml,const std::string& origin,const std::string& agent,unsigned ceiling,LiveAdaptiveVideo& best,LiveAdaptiveVideo* intermediate=nullptr){
+    bool select(const std::string& xml,const std::string& origin,const std::string& agent,unsigned ceiling,LiveAdaptiveVideo& best,LiveAdaptiveVideo* intermediate=nullptr,std::vector<LiveAdaptiveVideo>* tracks=nullptr){
         if(xml.empty() || xml.size()>Limit || !safeDashUrl(origin))return false;
         scopes.clear();stack.clear();dynamic=false;periods=0;
         parser=XML_ParserCreateNS(nullptr,'|');if(!parser)return false;
@@ -143,7 +143,7 @@ public:
                     auto first=s.base.find_first_not_of(" \r\n\t"),last=s.base.find_last_not_of(" \r\n\t");
                     if(first!=s.base.npos)base=resolveDashUrl(base,s.base.substr(first,last-first+1));
                 }
-                for(auto field:{&Scope::media,&Scope::init,&Scope::codec,&Scope::mime,&Scope::width,&Scope::height,&Scope::fps,&Scope::duration,&Scope::timescale})
+                for(auto field:{&Scope::media,&Scope::init,&Scope::codec,&Scope::mime,&Scope::width,&Scope::height,&Scope::fps,&Scope::duration,&Scope::timescale,&Scope::bandwidth})
                     if(!(s.*field).empty())spec.*field=s.*field;
             }
             auto w=integer(spec.width),h=integer(spec.height),fps=frameRate(spec.fps),edge=std::min(w,h);
@@ -152,7 +152,7 @@ public:
             bool avc=spec.codec.rfind("avc1.",0)==0;
             bool supported=(spec.mime=="video/webm" && vp9) || (spec.mime=="video/mp4" && (vp9 || avc || hevc));
             if(spec.excluded || !supported ||
-               edge<1080 || (edge==1080 && !vp9) || edge>ceiling ||
+               edge>ceiling ||
                !smarttube::fitsUhd420(w,h) || !fps || fps>60 || spec.media.empty())continue;
             auto media=resolveDashUrl(base,expandId(spec.media,rep.id));
             if(dashNumberedUrl(media,"0").empty())continue;
@@ -165,8 +165,11 @@ public:
             unsigned scale=spec.timescale.empty()?1:integer(spec.timescale),duration=integer(spec.duration);
             if(!scale || (duration && (uint64_t(duration)>uint64_t(scale)*30)))continue;
             LiveAdaptiveVideo track{media,agent,w,h,fps,(duration+scale/2)/scale,vp9,hevc};
+            track.bitrate=integer(spec.bandwidth);
+            track.formatId=integer(rep.id);
             track.dashMedia=std::move(media);track.dashInit=std::move(init);
-            retainDirectTrack(best,intermediate,track);
+            rememberLiveTrack(tracks,track);
+            if(edge>1080 || (edge==1080 && vp9))retainDirectTrack(best,intermediate,track);
         }
         return true;
     }
@@ -179,7 +182,8 @@ bool refreshDirectLiveVideo(const smarttube::PlayerInfo& info,const std::string&
                             unsigned ceiling,LiveAdaptiveVideo& track,Fetch fetch){
     if(!info.live || info.status!="OK" || info.videoId!=id)return false;
     considerLiveAdaptive(track,info,agent,ceiling);
-    if(track.quality()<ceiling && safeDashUrl(info.dash)){
+    const bool atTarget=track.quality()>=ceiling && track.vp9 && track.fps>=60;
+    if(!atTarget && safeDashUrl(info.dash)){
         std::string document;
         if(fetch(info.dash,document)){
             LiveDashManifest manifest;

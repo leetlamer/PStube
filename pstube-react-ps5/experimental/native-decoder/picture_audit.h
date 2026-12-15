@@ -1,4 +1,5 @@
 #pragma once
+#include "../../src/shared/app_storage.h"
 #include "decoder_session.h"
 #include <stdio.h>
 namespace pstube_native {
@@ -7,7 +8,7 @@ class PictureAudit {
     DecoderApi& api;Log log;DirectBlock memory;size_t encodedBytes=32,sampleBytes=32;unsigned packets=0,pictures=0,width=0,height=0,limit=180;bool failed=false,bestEffort=false,truncated=false;
     size_t encodedCap=64u*1024*1024;
     static void le(uint8_t* p,uint64_t value,unsigned n){for(unsigned i=0;i<n;++i)p[i]=static_cast<uint8_t>(value>>(8*i));}
-    bool writeFile(const char* path,const uint8_t* bytes,size_t size){FILE* f=fopen(path,"wb");if(!f)return false;bool ok=fwrite(bytes,1,size,f)==size;if(fclose(f))ok=false;return ok;}
+    bool writeFile(const char* path,const uint8_t* bytes,size_t size){FILE* f=appStorage::writeFile(path);if(!f)return false;bool ok=fwrite(bytes,1,size,f)==size;if(fclose(f))ok=false;return ok;}
 public:
     static constexpr unsigned Limit=3600,GridWidth=64,GridHeight=36;
     PictureAudit(DecoderApi& a,Log l):api(a),log(l){}

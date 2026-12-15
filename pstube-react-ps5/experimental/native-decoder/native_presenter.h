@@ -41,12 +41,23 @@ class NativePresenter {
     uint32_t* nativeLinear=nullptr;uint32_t* nativeTiled=nullptr;void* nativeMapped=nullptr;intptr_t nativePhysical=0;bool nativeAllocated=false;
 #ifdef PSTUBE_NATIVE_BETA_UI
     inline static TransportFont controlFont;
-    bool uiSamplePending=false,transportBandsValid=false,transportBandsHdr=false,transportPanelValid=false,previousTransportBars=false;
-    uint64_t bandFrames=0,bandRows=0,controlsFrameUs=0,plainFrames=0,plainFrameUs=0;
+    bool cleanBandsSaved=false,uiSamplePending=false,transportBandsValid=false,transportBandsHdr=false,transportPanelValid=false,previousTransportBars=false;
+    uint64_t skippedControlSamples=0,bandFrames=0,bandRows=0,controlsFrameUs=0,plainFrames=0,plainFrameUs=0;
     void materializeUiSample(){
         if(!uiSamplePending)return;
         nativeOutputSample(nativeLinear,outputWidth,outputHeight,linear);
         uiSamplePending=false;
+    }
+    // At 1080p the overlay shares the video surface. The middle of the UI
+    // cache is free at this output size and can hold both covered strips.
+    void copyTransportBackground(bool restore){
+        auto* backup=static_cast<uint32_t*>(uiCacheMapped)+size_t(Width)*118;
+        auto copy=[&](uint32_t* image,uint32_t* saved,size_t words){
+            if(restore)memcpy(image,saved,words*4);
+            else memcpy(saved,image,words*4);
+        };
+        copy(linear,backup,size_t(Width)*118);
+        copy(linear+size_t(Width)*780,backup+size_t(Width)*118,size_t(Width)*300);
     }
     unsigned commentRevision=~0u,commentSelection=~0u;
     uint32_t* panelMemory=nullptr;void* panelMapped=nullptr;intptr_t panelPhysical=0;bool panelAllocated=false;bool nativeVideoReady=false;void* uiCacheMapped=nullptr;intptr_t uiCachePhysical=0;bool uiCacheAllocated=false,uiCacheReady=false,uiCacheBuilding=false;
@@ -170,8 +181,16 @@ public:
         unsigned index=serial%2;tilePresentation(index);return flip(index);
     }
 #ifdef PSTUBE_NATIVE_BETA_UI
-    void drawBetaPlayerUi(int focus=-2,bool convert=true){
-        materializeUiSample();if(focus==-2)focus=betaTransportFocus;
+    bool canCompositeTransportBands() const {
+        return betaCanvas && uiCacheReady && nativeVideoReady && outputWidth==3840 &&
+               outputHeight==2160 && !NativeSidePanel && NativeCaptions.empty() && !referenceOverlay;
+    }
+    void drawBetaPlayerUi(int focus=-2,bool convert=true,bool opaqueBandsOnly=false){
+        if(!opaqueBandsOnly)materializeUiSample();if(focus==-2)focus=betaTransportFocus;
+        if(nativeVideoReady && outputHeight<=1080 && uiCacheReady && !cleanBandsSaved){
+            copyTransportBackground(false);
+            cleanBandsSaved=true;
+        }
         if(uiCacheReady && !uiCacheBuilding){auto* cached=static_cast<uint32_t*>(uiCacheMapped);memcpy(linear,cached,size_t(Width)*118*4);memcpy(linear+size_t(Width)*780,cached+size_t(Width)*780,size_t(Width)*300*4);
             auto box=[&](int x,int y,int w,int h,uint32_t color){probe::rect(linear,x,y,w,h,nativeUiPixel(color),Width,Height);};
             char text[160];unsigned t=unsigned(std::max<int64_t>(0,overlay.sourceUs)/1000000),d=unsigned(std::max<int64_t>(0,betaDuration)/1000000);box(50,788,1820,40,0xff080f18);snprintf(text,sizeof(text),"%u:%02u / %u:%02u",t/60,t%60,d/60,d%60);controlFont.draw(linear,60,794,text,450,Width);
@@ -181,6 +200,8 @@ public:
             if(betaDuration>0){if(NativeSponsorEnabled){const uint32_t colors[]={0xff00d400,0xffffff00,0xff00ffff,0xff0202ed,0xffcc00ff};for(const auto& range:NativeSponsorMarkers){int a=60+int(std::clamp(range.start*1000000/betaDuration,0.0,1.0)*1800),b=60+int(std::clamp(range.end*1000000/betaDuration,0.0,1.0)*1800);if(b>a)box(a,870,b-a,8,colors[std::min(4u,range.category)]);}}
                 const char* chapterTitle=nullptr;for(const auto& chapter:NativeFeatures.chapters){if(chapter.startUs<=overlay.sourceUs)chapterTitle=chapter.title.c_str();if(chapter.startUs>0 && chapter.startUs<betaDuration){int gap=60+int(chapter.startUs*1800/betaDuration);box(gap-2,869,4,10,0xff080f18);}}if(chapterTitle)PlayerOverlay::clippedText(linear,60,888,chapterTitle,2,1800,Width,Height);}
 
+            if(!NativeLiveMode && (focus==int(NativeTimelineFocus) || focus==-1))
+                box(60+progress-7,860,14,28,0xffeef6ff);
             if(focus>=0 && focus<16){bool secondary=nativeTransportSecondary(focus);int column=nativeTransportColumn(focus);int x=60+column*225,y=secondary?992:914;box(x,y,209,3,0xff59b6ff);box(x,y+57,209,3,0xff59b6ff);box(x,y,3,60,0xff59b6ff);box(x+206,y,3,60,0xff59b6ff);}
             box(60,831,700,30,0xff080f18);controlFont.draw(linear,60,831,NativeFeatureStatus.empty()?"UP DOWN ROWS  CROSS SELECT":NativeFeatureStatus.c_str(),700,Width);
             const unsigned dynamicButtons[]={5,6,10,13,15};const char* dynamicLabels[]={NativeFeatures.reaction==1?"LIKED":"LIKE",NativeFeatures.reaction==-1?"DISLIKED":"DISLIKE",NativeFeatures.subscribed?"SUBSCRIBED":"SUBSCRIBE",NativeEndMode==1?"LOOP":NativeEndMode==2?"STOP AT END":"PLAY NEXT",NativeHdrEnabled?"HDR ON":"HDR OFF"};for(unsigned i=0;i<5;++i){int x=60+int(nativeTransportColumn(dynamicButtons[i]))*225;box(x+60,1003,141,40,0xff162332);controlFont.draw(linear,x+64,1013,dynamicLabels[i],137,Width);}
@@ -190,7 +211,7 @@ public:
             materializeUiSample();if(focus==-2)focus=betaTransportFocus;
             auto& c=*betaCanvas;c.surface({linear,Width,Height,Width});c.rect(0,0,Width,118,0xff080f18);c.rect(0,780,Width,300,0xff080f18);
             c.text(betaVideo.title,60,22,32,0xffeef6ff,1770);c.text(betaVideo.channel,60,66,24,0xff9db4cc,880);c.text(betaVideo.views+(betaVideo.published.empty()?"":" · "+betaVideo.published),970,66,21,0xff9db4cc,890);
-            char text[128];snprintf(text,sizeof(text),"%uP  %u FPS    %s",overlay.height,overlay.fps,NativeLiveMode?(NativeLiveHevc?"LIVE HEVC":NativeLiveVp9?"LIVE VP9":"LIVE AVC"):"VP9 NATIVE");c.text(text,720,794,25,0xffeef6ff,1140);drawNativeTimeline(c,overlay.sourceUs,betaDuration);
+            char text[128];snprintf(text,sizeof(text),"%uP  %u FPS    %s",overlay.height,overlay.fps,NativeLiveMode?(NativeLiveHevc?"LIVE HEVC":NativeLiveVp9?"LIVE VP9":"LIVE AVC"):"VP9 NATIVE");c.text(text,720,794,25,0xffeef6ff,1140);drawNativeTimeline(c,overlay.sourceUs,betaDuration,!NativeLiveMode && (focus==int(NativeTimelineFocus) || focus==-1));
             c.icon("lb_ic_thumb_up",{810,834,24,24});c.text(NativeFeatures.likes.empty()?"Unavailable":NativeFeatures.likes,844,831,22,0xff9db4cc,230);c.icon("lb_ic_thumb_down",{1100,834,24,24});c.text(NativeFeatures.dislikes.empty()?"Unavailable":NativeFeatures.dislikes,1134,831,22,0xff9db4cc,230);c.text(NativeFeatures.subscribers,1410,831,22,0xff9db4cc,450);
             c.text(NativeFeatureStatus.empty()?"UP / DOWN Rows · CROSS Select":NativeFeatureStatus,60,831,22,0xff9db4cc,700);
             drawNativeTransport(c,overlay.paused,focus);if(clockUs()<sponsorNoticeUntil)c.text("SponsorBlock skipped segment",900,831,23,0xff46dd82,900);
@@ -230,9 +251,10 @@ public:
             return;
         }
         else{snprintf(line,sizeof(line),"PLAYING %uX%u %u FPS",sourceWidth,sourceHeight,overlay.fps);write("",line);
+            if(NativeLiveMode && !NativeFormats.playing.automatic())write("SOURCE: ",NativeFormats.playing.sourceDescription().c_str());
             if(NativeLiveMode && NativeLiveRequestedCeiling){
                 snprintf(line,sizeof(line),"QUALITY LIMIT %uP",NativeLiveRequestedCeiling);write("",line);
-                if(NativeLiveOfferedHeight){snprintf(line,sizeof(line),"HIGHEST LISTED %uP",std::max(NativeLiveOfferedHeight,NativeLivePlaylistHeight));write("",line);}
+                if(!NativeFormats.rows.empty()){snprintf(line,sizeof(line),"HIGHEST LISTED %uP",NativeFormats.rows.front().edge());write("",line);}
                 if(NativeLivePlaylistHeight){snprintf(line,sizeof(line),"HLS PLAYLIST %uP",NativeLivePlaylistHeight);write("",line);}
                 if(NativeLiveVerificationHeight && (!NativeLiveVp9 || std::min(sourceWidth,sourceHeight)<NativeLiveVerificationHeight)){snprintf(line,sizeof(line),"VP9 %uP: PLAYER CHECK %s",NativeLiveVerificationHeight,NativeLiveOfferStatus==2?"PENDING":NativeLiveOfferStatus==3?"REQUIRED":"UNAVAILABLE");write("",line);}
             }
@@ -250,11 +272,21 @@ public:
     bool restoreUiFrame(const uint32_t* pixels,size_t words){if(!linear || !pixels || words<size_t(Width)*Height)return false;uiSamplePending=false;memcpy(linear,pixels,size_t(Width)*Height*4);return true;}
     bool updateTransportFocus(int focus){
         if(!betaCanvas || !linear)return false;
+        if(focus<0){
+            betaTransportFocus=-1;
+            overlay.visibleUntil=0;
+            if(!overlay.paused || !nativeVideoReady)return true;
+            restorePanelBackground();
+            if(outputHeight<=1080 && cleanBandsSaved)copyTransportBackground(true);
+            unsigned index=serial%2;
+            tilePresentation(index,false);
+            return flip(index);
+        }
         if(overlay.paused || !nativeVideoReady)return showTransportMenu(focus);
         betaTransportFocus=focus;overlay.show(clockUs(),false);
         return true;
     }
-    bool showTransportMenu(int focus){if(!betaCanvas || !linear)return false;betaTransportFocus=focus;overlay.show(clockUs(),overlay.paused);restorePanelBackground();drawBetaPlayerUi(focus);drawBetaSidePanel();unsigned index=serial%2;tilePresentation(index);return flip(index);}
+    bool showTransportMenu(int focus){if(!betaCanvas || !linear)return false;betaTransportFocus=focus;overlay.show(clockUs(),overlay.paused);restorePanelBackground();const bool bands=canCompositeTransportBands();drawBetaPlayerUi(focus,true,bands);drawBetaSidePanel();unsigned index=serial%2;tilePresentation(index,true,bands);return flip(index);}
     bool showSeekPreview(int64_t position,const smarttube::Image* image,const char* status,unsigned previewSeconds){if(!betaCanvas || !linear)return false;
         drawBetaPlayerUi(-1);
         int cursor=nativeTimelineWidth(position,betaDuration);
@@ -325,7 +357,7 @@ public:
     }
     void resetMetrics(){
 #ifdef PSTUBE_NATIVE_BETA_UI
-        bandRows=bandFrames=controlsFrameUs=plainFrames=plainFrameUs=0;
+        skippedControlSamples=bandRows=bandFrames=controlsFrameUs=plainFrames=plainFrameUs=0;
 #endif
         overlayCompositeUs=scanoutCopyUs=0;cadenceGaps=0;skipNextCadence=false;pictures=convertUs=tileUs=waitUs=firstFlip=lastFlip=maxInterval=lateIntervals=0;
         paceWaitUs=maxLateUs=confirmedFlips=eventEarly=0;minInterval=UINT64_MAX;shortIntervals=0;traceCount=0;maxSubmitLateUs=submitLateOver2ms=0;pacing.reset();}
@@ -361,13 +393,13 @@ public:
                 out.width,out.height,out.pitch,videoOutput,size_t(outputWidth)*outputHeight,outputWidth,outputHeight,0,0);
         }
         #ifdef PSTUBE_NATIVE_BETA_UI
-        nativeVideoReady=convertedOk;
+        nativeVideoReady=convertedOk;cleanBandsSaved=false;
 #endif
         #ifdef PSTUBE_NATIVE_BETA_UI
         uiSamplePending=convertedOk && outputHeight>1080;
         // Full-screen HDR can go straight to scanout. Sample the current picture
         // only when a controller action, capture or visible overlay needs it.
-        if(!betaCanvas || referenceOverlay || sponsorNoticePending || overlay.visible(clockUs()) ||
+        if(!betaCanvas || referenceOverlay || ((sponsorNoticePending || overlay.visible(clockUs())) && !canCompositeTransportBands()) ||
            !NativeCaptions.empty() || NativeSidePanel || clockUs()<NativeToastUntil)materializeUiSample();
 #else
         if(convertedOk && outputHeight>1080)nativeOutputSample(nativeLinear,outputWidth,outputHeight,linear);
@@ -382,7 +414,9 @@ public:
         if(sponsorNoticePending){sponsorNoticeUntil=clockUs()+3000000;overlay.show(clockUs(),overlay.paused);sponsorNoticePending=false;}
         bool drewControls=betaCanvas && overlay.visible(clockUs());
         if(drewControls){
-            drawBetaPlayerUi();
+            const bool opaqueBands=canCompositeTransportBands();
+            if(opaqueBands && uiSamplePending)++skippedControlSamples;
+            drawBetaPlayerUi(-2,true,opaqueBands);
         }else if(!betaCanvas)overlay.draw(linear,Width,Height,clockUs());
         if(betaCanvas && !NativeCaptions.empty()){auto subtitle=smarttube::captionAt(NativeCaptions,unsigned(std::clamp<int64_t>(overlay.sourceUs/1000,0,UINT32_MAX)));if(!subtitle.empty()){auto& c=*betaCanvas;c.surface({linear,Width,Height,Width});int y=overlay.visible(clockUs())?636:920;c.rect(200,y,1520,112,0xff080f18);c.text(subtitle,225,y+12,32,0xffeef6ff,1470,2);nativeUiRows(linear,Width,y,y+112);}}
 #else
@@ -448,7 +482,7 @@ public:
         log("presentation_cadence min_interval_us=%llu intervals_under_12ms=%llu trace_count=%u",(unsigned long long)(minInterval==UINT64_MAX?0:minInterval),(unsigned long long)shortIntervals,traceCount);
         for(unsigned i=0;i<traceCount;i+=8)log("presentation_intervals base=%u us=%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu",i,(unsigned long long)intervalTrace[i],(unsigned long long)intervalTrace[i+1],(unsigned long long)intervalTrace[i+2],(unsigned long long)intervalTrace[i+3],(unsigned long long)intervalTrace[i+4],(unsigned long long)intervalTrace[i+5],(unsigned long long)intervalTrace[i+6],(unsigned long long)intervalTrace[i+7]);
 #ifdef PSTUBE_NATIVE_BETA_UI
-        log("presentation_controls cached_frames=%llu updated_rows=%llu controls_prepare_us=%llu plain_frames=%llu plain_prepare_us=%llu",(unsigned long long)bandFrames,(unsigned long long)bandRows,(unsigned long long)controlsFrameUs,(unsigned long long)plainFrames,(unsigned long long)plainFrameUs);
+        log("presentation_controls cached_frames=%llu updated_rows=%llu controls_prepare_us=%llu plain_frames=%llu plain_prepare_us=%llu skipped_full_samples=%llu",(unsigned long long)bandFrames,(unsigned long long)bandRows,(unsigned long long)controlsFrameUs,(unsigned long long)plainFrames,(unsigned long long)plainFrameUs,(unsigned long long)skippedControlSamples);
 #endif
         log("presentation_overlay total_us=%llu fast_4k=1 included_in_tile_us=1",(unsigned long long)overlayCompositeUs);log("presentation_scanout_copy total_us=%llu included_in_tile_us=1 cached_tiling=1",(unsigned long long)scanoutCopyUs);log("presentation_result input=%ux%u output=%ux%u pictures=%llu convert_us=%llu tile_us=%llu flip_wait_us=%llu displayed_span_us=%llu max_interval_us=%llu intervals_over_25ms=%llu cpu_conversion=1 audio=%u pacing_fps=%u pace_wait_us=%llu max_late_us=%llu confirmed_flips=%llu early_events=%llu",
             width,height,outputWidth,outputHeight,(unsigned long long)pictures,(unsigned long long)convertUs,(unsigned long long)tileUs,

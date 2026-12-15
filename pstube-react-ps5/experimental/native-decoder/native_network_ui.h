@@ -1,11 +1,12 @@
 #pragma once
+#include "../../src/shared/app_storage.h"
 #include "../../src/network_ui.h"
 namespace pstube_native {
 struct NativeNetworkTest {Log log;std::atomic<bool> done{false},cancel{false};bool ok=false;static void* run(void* opaque){auto& self=*static_cast<NativeNetworkTest*>(opaque);smarttube::Request request;request.httpGet=true;request.url="https://www.youtube.com/robots.txt";request.userAgent="PStube PS5";std::string response;self.ok=ytFetch(request,response,self.log,&self.cancel,65536,nullptr,nullptr,5);self.done=true;return nullptr;}};
 inline bool nativeCheckNetwork(const probe::NetworkPreferences& draft,const probe::NetworkPreferences& active,smarttube::Canvas& canvas,NativePresenter& presenter,NativeControls& controls,Log log,uint32_t& last,bool& displayOk){
     draft.apply();NativeNetworkTest test{log};pthread_t thread{};pthread_attr_t attr;int rc=pthread_attr_init(&attr);if(!rc){rc=pthread_attr_setstacksize(&attr,1024*1024);if(!rc)rc=pthread_create(&thread,&attr,NativeNetworkTest::run,&test);pthread_attr_destroy(&attr);}displayOk=true;if(!rc){while(!test.done.load()){if(!presenter.beginBetaUi(canvas)){displayOk=false;test.cancel=true;break;}probe::drawNetworkSettings(canvas,draft,7,"Testing connection... CIRCLE cancels");if(!presenter.finishBetaUi()){displayOk=false;test.cancel=true;break;}uint32_t current=0;if(!controls.readMenu(current)){displayOk=false;test.cancel=true;break;}if((current&~last)&(PS5_PAD_BUTTON_CIRCLE|PS5_PAD_BUTTON_OPTIONS))test.cancel=true;last=current;sceKernelUsleep(10000);}pthread_join(thread,nullptr);}active.apply();if(!displayOk)return false;return !rc && test.ok && !test.cancel.load();
 }
-inline bool nativeNetworkScreen(probe::NetworkPreferences& active,smarttube::Canvas& canvas,NativePresenter& presenter,NativeControls& controls,Log log,const char* settingsPath="/data/pstube-react-native-network.json"){
+inline bool nativeNetworkScreen(probe::NetworkPreferences& active,smarttube::Canvas& canvas,NativePresenter& presenter,NativeControls& controls,Log log,const char* settingsPath=PSTUBE_SETTINGS "/pstube-react-native-network.json"){
     auto draft=active;int row=0;uint32_t last=0;if(!controls.readMenu(last))return false;
     std::string note="Save applies to PStube only. Proxy mode uses proxy DNS. CIRCLE discards changes.";
     auto edit=[&](const std::string& label,std::string value,bool secret,size_t maximum)->std::pair<bool,std::string>{
@@ -27,9 +28,9 @@ inline bool nativeNetworkScreen(probe::NetworkPreferences& active,smarttube::Can
         }}sceKernelUsleep(10000);
     }
 }
-inline bool nativeNetworkStartup(probe::NetworkPreferences& preferences,smarttube::Canvas& canvas,NativePresenter& presenter,NativeControls& controls,Log log,const char* path="/data/pstube-react-native-network.json"){
-    std::string backup=std::string(path)+".v164-backup";console_curl_set_network_ca("/app0/fixtures/pstube-ca.pem");preferences.load(path);
-    if(preferences.revision<2 && preferences.value.dns_mode){if(access(backup.c_str(),F_OK)!=0 && !rename(path,backup.c_str()))chmod(backup.c_str(),0600);preferences.value.dns_mode=0;preferences.revision=2;bool saved=preferences.save(path);log("native_network_migrate old_dns_disabled=1 saved=%d",saved);}
+inline bool nativeNetworkStartup(probe::NetworkPreferences& preferences,smarttube::Canvas& canvas,NativePresenter& presenter,NativeControls& controls,Log log,const char* path=PSTUBE_SETTINGS "/pstube-react-native-network.json"){
+    console_curl_set_network_ca("/app0/fixtures/pstube-ca.pem");preferences.load(path);
+    if(preferences.revision<2 && preferences.value.dns_mode){preferences.value.dns_mode=0;preferences.revision=2;bool saved=preferences.save(path);log("native_network_migrate old_dns_disabled=1 saved=%d",saved);}
     uint32_t last=0;if(!controls.readMenu(last))return false;
     if((last&(PS5_PAD_BUTTON_L1|PS5_PAD_BUTTON_R1))==(PS5_PAD_BUTTON_L1|PS5_PAD_BUTTON_R1)){preferences=probe::NetworkPreferences{};bool saved=preferences.save(path);log("native_network_boot_reset saved=%d",saved);}
     preferences.apply();if(!preferences.value.dns_mode && !preferences.value.proxy_mode)return true;

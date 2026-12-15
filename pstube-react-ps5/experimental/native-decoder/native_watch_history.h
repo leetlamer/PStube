@@ -3,9 +3,7 @@
 #include "player_response_stream.h"
 #include "catalog_stream.h"
 #include "tv_config_fetch.h"
-#ifdef PSTUBE_NATIVE_HTTPS
-#include <openssl/rand.h>
-#endif
+#include "playback_nonce.h"
 #include "../../src/player_features.h"
 #include "../../src/shared/tv_oauth.h"
 namespace pstube_native {
@@ -66,24 +64,9 @@ class NativeWatchHistory {
             for(unsigned profile:profiles){
                 if(cancel.load())break;
                 bool reel=++attempt==3;
-                auto request=smarttube::anonymousPlayerRequest(videoId,profile,{});
-                if(profile==0 && !tvVersion.empty()){
-                    size_t at=request.body.find(smarttube::quoteJson(request.clientVersion));
-                    if(at!=std::string::npos){request.body.replace(at,request.clientVersion.size()+2,smarttube::quoteJson(tvVersion));request.clientVersion=tvVersion;}
-                }
-                request.authorization="Bearer "+token;
-                // Reel wraps only the video fields. The context belongs to the outer request.
-                if(reel){
-                    request.url="https://youtubei.googleapis.com/youtubei/v1/reel/reel_item_watch";
-                    auto at=request.body.find(",\"videoId\":");if(at==std::string::npos)continue;
-                    request.body.insert(at+1,"\"playerRequest\":{");
-                }
-                request.body.pop_back();
-                request.body+=",\"cpn\":"+smarttube::quoteJson(nonceText)+",\"contentCheckOk\":true,\"racyCheckOk\":true";
-                if(reel)request.body+='}';
-                request.body+=",\"playbackContext\":{\"contentPlaybackContext\":{\"html5Preference\":\"HTML5_PREF_WANTS\""+
-                    (tvTimestamp?",\"signatureTimestamp\":"+std::to_string(tvTimestamp):std::string())+"},"+
-                    "\"devicePlaybackCapabilities\":{\"supportsVp9Encoding\":true}}}";
+                auto request=smarttube::videoInfoRequest(videoId,profile==2?smarttube::TvDowngraded:smarttube::Tv,
+                    visitor,{tvVersion,tvTimestamp,nonceText,{},{},reel},token);
+                if(request.url.empty())continue;
                 PlayerResponseStream parser(reel);std::string unused;
                 bool fetched=ytFetch(request,unused,log,&cancel,PlayerResponseStream::WireLimit,PlayerResponseStream::write,&parser,4,session.handle) && parser.finish();
                 std::string accountRecord,accountProgress;if(fetched)if(auto* tracking=parser.root.get("playbackTracking")){if(auto* item=tracking->get("videostatsPlaybackUrl"))accountRecord=item->string("baseUrl");if(auto* item=tracking->get("videostatsWatchtimeUrl"))accountProgress=item->string("baseUrl");}
@@ -120,14 +103,8 @@ public:
     void finish(){if(started){pthread_join(worker,nullptr);started=false;}playback.clear();watch.clear();token.clear();}
     bool start(const std::string& record,const std::string& progress,const std::string& access,int64_t positionUs,int64_t playedUs,const std::string& id="",int64_t durationUs=0,int64_t segmentStartUs=-1,const std::string& visitorData="",bool reachedEnd=false){finish();complete=reachedEnd && durationUs>0;bool ready=nativeHistoryUrl(record,"playback") && nativeHistoryUrl(progress,"watchtime");bool canFetch=id.size()==11 && id.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")==std::string::npos;if(access.empty() || playedUs<3000000 || positionUs<0 || (!ready && !canFetch)){log("native_watch_history queued=0 authenticated=%d played_ms=%lld tracking_available=%d",!access.empty(),(long long)(playedUs/1000),nativeHistoryUrl(record,"playback") && nativeHistoryUrl(progress,"watchtime"));return false;}
         char stamp[40];snprintf(stamp,sizeof(stamp),"%lld.%03lld",(long long)(positionUs/1000000),(long long)((positionUs/1000)%1000));position=stamp;char duration[40],start[40];durationUs=std::max<int64_t>(0,durationUs);segmentStartUs=std::clamp<int64_t>(segmentStartUs<0?positionUs:segmentStartUs,0,positionUs);snprintf(duration,sizeof(duration),"%lld.%03lld",(long long)(durationUs/1000000),(long long)((durationUs/1000)%1000));snprintf(start,sizeof(start),"%lld.%03lld",(long long)(segmentStartUs/1000000),(long long)((segmentStartUs/1000)%1000));lengthText=duration;startText=start;visitor=visitorData;token=access;playback=record;watch=progress;videoId=id;cancel=false;
-        unsigned char random[16];
-#ifdef PSTUBE_NATIVE_HTTPS
-        if(RAND_bytes(random,sizeof(random))!=1){log("native_watch_history nonce_generation_failed=1");token.clear();return false;}
-#else
-        arc4random_buf(random,sizeof(random));
-#endif
-        static constexpr char alphabet[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-        nonceText.resize(16);for(size_t i=0;i<16;++i)nonceText[i]=alphabet[random[i]&63];
+        nonceText=newPlaybackNonce();
+        if(nonceText.empty()){log("native_watch_history nonce_generation_failed=1");token.clear();return false;}
         if(complete){position=lengthText;startText=lengthText;}
 
         const auto* attr=nativeWorkerAttributes.get();int rc=attr?pthread_create(&worker,attr,entry,this):ENOMEM;started=!rc;log("native_watch_history queued=%d",started);return started;}

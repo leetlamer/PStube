@@ -38,23 +38,35 @@ inline TvPlayerConfig fetchTvPlayerConfig(Log log,std::atomic<bool>* cancel,CURL
     request.userAgent=smarttube::tvUserAgent(0);
     request.accept="text/html";
     HistoryTvConfig parser;
-    parser.readPageVisitor=session && pageVisitor;
+    parser.readPageVisitor=pageVisitor!=nullptr;
     std::string unused;
     if(!ytFetch(request,unused,log,cancel,8u*1024*1024,HistoryTvConfig::write,&parser,4,session))return {};
     if(pageLoaded)*pageLoaded=true;
     if(pageVisitor)*pageVisitor=std::move(parser.pageVisitor);
     parser.readPageVisitor=false;
     TvPlayerConfig result{parser.version,parser.timestamp,parser.script};
+    // The configured script identifies the active player. Its timestamp can differ from the page default.
+    if(parser.configuredScript)result.timestamp=0;
+    else result.script.clear();
+    if(!result.timestamp && result.script.empty() && !(cancel && cancel->load())){
+        request.url="https://www.youtube.com/tv_config?action_get_config=true&client=lb4&theme=cl";
+        request.accept="application/json";
+        parser={};
+        parser.livingRoomOnly=true;
+        if(ytFetch(request,unused,log,cancel,8u*1024*1024,HistoryTvConfig::write,&parser,4) && parser.configuredScript)
+            result.script=parser.script;
+    }
+    if(result.version.empty() && (!result.script.empty() || result.timestamp))
+        result.version=smarttube::serviceRequest("browse",{}).clientVersion;
     if(!result.timestamp && !result.script.empty() && previous && result.script==previous->script &&
        !result.version.empty() && result.version==previous->version && previous->timestamp){
         result.timestamp=previous->timestamp;
         log("youtube_tv_config reused_script=1");
     }
-    if(!result.timestamp && !parser.script.empty() && !(cancel && cancel->load())){
+    if(!result.timestamp && !result.script.empty() && !(cancel && cancel->load())){
         request.url="https://www.youtube.com"+parser.script;
         request.accept="*/*";
-        parser.tail.clear();
-        parser.received=0;
+        parser={};
         if(ytFetch(request,unused,log,cancel,8u*1024*1024,HistoryTvConfig::write,&parser,5))
             result.timestamp=parser.timestamp;
     }
@@ -70,21 +82,18 @@ struct TvConfigCache {
         if(!reloadSession && now<nextRefresh)return false;
         bool pageLoaded=false;
         auto updated=fetchTvPlayerConfig(log,nullptr,reloadSession,&pageLoaded,pageVisitor,&config);
-        bool changed=false;
-        if(!updated.version.empty() || updated.timestamp){
-            changed=updated.version!=config.version || updated.timestamp!=config.timestamp;
-            config=std::move(updated);
-        }
-        nextRefresh=now+(config.timestamp && !config.version.empty()?300:30);
-        log("youtube_tv_config version_present=%d timestamp_present=%d changed=%d",
-            !config.version.empty(),config.timestamp!=0,changed);
+        const bool complete=!updated.version.empty() && updated.timestamp;
+        const bool changed=complete && (updated.version!=config.version || updated.timestamp!=config.timestamp ||
+                                         updated.script!=config.script);
+        if(complete)config=std::move(updated);
+        nextRefresh=now+(complete?300:30);
+        log("smarttube_config page=%d complete=%d changed=%d",pageLoaded,complete,changed);
         return changed || (reloadSession && pageLoaded);
     }
 };
 
 inline bool requiresViewerAction(const std::string& status){
-    return status=="LOGIN_REQUIRED" || status=="SIGN_IN_REQUIRED" ||
-           status=="AGE_CHECK_REQUIRED" || status=="CONTENT_CHECK_REQUIRED";
+    return smarttube::viewerCheckFor(status,{})!=smarttube::ViewerCheck::None;
 }
 
 }

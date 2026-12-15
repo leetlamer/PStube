@@ -87,17 +87,56 @@ public:
         if(result==2 || result==3)presenter.setPlayerTime(cursor.position);presenter.markUiHold();bool restored=restore(saved) && presenter.showPlayerUi(paused);log("native_seek_ui end=1 action=%d position_us=%lld restored=%d",result,(long long)cursor.position,restored);return restored?result:-1;
     }
     int quality(){
-        DirectVideoRangeCache saved(api,log);if(!save(saved))return 0;bool paused=presenter.playerPaused();unsigned current=NativeLiveMode && NativeLiveRequestedCeiling?NativeLiveRequestedCeiling:presenter.playerResolution();unsigned selected=current>1440?2:current>1080?1:0;uint32_t previous=0;if(!controls.readMenu(previous))return -1;int result=0;uint64_t lastInput=clockUs(),lastDraw=0;
-        for(;;){uint32_t buttons=0;if(!controls.readMenu(buttons)){result=-1;break;}uint32_t pressed=buttons&~previous;previous=buttons;uint64_t now=clockUs();if(pressed)lastInput=now;
-            if(pressed&(PS5_PAD_BUTTON_CIRCLE|PS5_PAD_BUTTON_LEFT))break;if(pressed&PS5_PAD_BUTTON_OPTIONS){result=1;break;}if(pressed&PS5_PAD_BUTTON_UP)selected=(selected+2)%3;if(pressed&PS5_PAD_BUTTON_DOWN)selected=(selected+1)%3;
-            if(pressed&PS5_PAD_BUTTON_CROSS){const unsigned heights[]={1080,1440,2160};if(NativeLiveMode && keepLiveStreamForLimit(current,heights[selected],presenter.playerResolution(),NativeLiveVerificationHeight)){
-                    NativeLiveRequestedCeiling=heights[selected];
-                    log("native_live_quality_unchanged ceiling=%u playback_continues=1",NativeLiveRequestedCeiling);
-                }else{NativeQualityDestination=heights[selected];result=4;}break;}
-            if(now-lastDraw>=50000 || pressed){if(!restore(saved) || !presenter.showQualityMenu(selected)){result=-1;break;}lastDraw=now;}
-            if(now-lastInput>120000000)break;sceKernelUsleep(5000);
+        DirectVideoRangeCache saved(api,log);
+        if(!save(saved))return 0;
+        const bool paused=presenter.playerPaused();
+        unsigned selected=0,count=unsigned(NativeFormats.rows.size())+1;
+        for(unsigned i=1;i<count;++i)if(NativeFormats.rows[i-1]==NativeFormats.choice)selected=i;
+        uint32_t previous=0;
+        if(!controls.readMenu(previous))return -1;
+        int result=0;
+        uint64_t lastInput=clockUs();
+        bool dirty=true;
+        for(;;){
+            uint32_t buttons=0;
+            if(!controls.readMenu(buttons)){result=-1;break;}
+            uint32_t pressed=buttons&~previous;previous=buttons;
+            if(pressed)lastInput=clockUs();
+            if(pressed&(PS5_PAD_BUTTON_CIRCLE|PS5_PAD_BUTTON_LEFT))break;
+            if(pressed&PS5_PAD_BUTTON_OPTIONS){result=1;break;}
+            if(pressed&PS5_PAD_BUTTON_UP){selected=(selected+count-1)%count;dirty=true;}
+            if(pressed&PS5_PAD_BUTTON_DOWN){selected=(selected+1)%count;dirty=true;}
+            if(pressed&PS5_PAD_BUTTON_CROSS){
+                VideoFormat row=selected?NativeFormats.rows[selected-1]:VideoFormat{};
+                log("native_format_selected delivery=%d id=%u width=%u height=%u pending_status=%u segment_refused=%d",
+                    int(row.delivery),row.id,row.width,row.height,selected && row==NativeFormats.verification?NativeFormats.verificationStatus:0,
+                    NativeFormats.segmentRefused(row));
+                if(selected && row.delivery==VideoDelivery::Listed){
+                    NativeFormats.notice="YouTube listed this format without a compatible playback source.";dirty=true;
+                }else if(selected && NativeFormats.segmentRefused(row)){
+                    NativeFormats.notice="Video segment refused (HTTP 403). Current stream stays on.";dirty=true;
+                }else if(selected && row==NativeFormats.verification){
+                    NativeFeatureStatus="Continuing at "+NativeFormats.playing.label();
+                    break;
+                }else{
+                    if(NativeFormats.selectRequiresRestart(row)){
+                        NativeQualityDestination=NativeFormats.ceiling;result=4;
+                        log("native_format_switch delivery=%d width=%u height=%u fps_milli=%u bitrate=%u id=%u",
+                            int(row.delivery),row.width,row.height,row.milliFps,row.bitrate,row.id);
+                    }
+                    break;
+                }
+            }
+            if(dirty){
+                if(!restore(saved) || !presenter.showQualityMenu(selected)){result=-1;break;}
+                dirty=false;
+            }
+            if(clockUs()-lastInput>120000000)break;
+            sceKernelUsleep(5000);
         }
-        presenter.markUiHold();if(!restore(saved) || !presenter.showPlayerUi(paused))return -1;log("native_quality_ui action=%d requested_height=%u",result,NativeQualityDestination);return result;
+        presenter.markUiHold();
+        if(!restore(saved) || !presenter.showPlayerUi(paused))return -1;
+        return result;
     }
 
 };

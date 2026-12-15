@@ -35,7 +35,8 @@ inline void prepareNativeServices(DecoderApi& api,const YouTubeSelection& source
     if(!source.liveUrl.empty())return;
     auto board=NativePreparedStoryboard.valid()?NativePreparedStoryboard:probe::SeekStoryboard::parse(NativeStoryboardSpec,1024,768,std::max<int64_t>(0,source.durationUs/1000));
     if(!board.valid() && !NativeServiceMetadataTried){NativeServiceMetadataTried=true;
-        for(unsigned attempt=0;attempt<2 && !board.valid();++attempt){smarttube::Request request=smarttube::playerRequest(source.metadata.id,attempt?"TVHTML5":"WEB",attempt?"7.20260901.15.00":"2.20260917.01.00");request.clientNumber=attempt?"7":"1";request.userAgent="Mozilla/5.0";if(attempt && !NativeAccessToken.empty())request.authorization="Bearer "+NativeAccessToken;
+        for(unsigned attempt=0;attempt<2 && !board.valid();++attempt){smarttube::Request request=smarttube::videoInfoRequest(source.metadata.id,
+                !attempt?smarttube::WebSafari:smarttube::Tv,{},{},!attempt?std::string():NativeAccessToken);
             std::string body;smarttube::Json json;std::string error;if(ytFetch(request,body,log,nullptr,4u*1024*1024,nullptr,nullptr,4) && smarttube::parseJson(body,json,error))if(auto* boards=json.get("storyboards"))if(auto* item=boards->get("playerStoryboardSpecRenderer")){auto spec=item->string("spec");board=probe::SeekStoryboard::parse(spec,1024,768,std::max<int64_t>(0,source.durationUs/1000));if(board.valid())NativeStoryboardSpec=spec;}}
     }
     if(board.valid())NativePreparedStoryboard=board;

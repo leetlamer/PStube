@@ -48,8 +48,6 @@ class NativeChannelDirectory {
         }
         if(seen.empty() && !cancel.load()){
             auto guide=smarttube::featureRequest("guide","",initial.authorization);
-            guide.clientNumber="1";guide.clientVersion="2.20260917.01.00";guide.userAgent="Mozilla/5.0";
-            guide.body=R"({"context":{"client":{"clientName":"WEB","clientVersion":"2.20260917.01.00","hl":"en","gl":"US"}}})";
             complete=fetch(guide,token);
         }
         success=complete && !seen.empty();

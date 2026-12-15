@@ -4,7 +4,7 @@
 namespace pstube_native {
 struct PlayerOverlay {
     bool enabled=false,paused=false;uint64_t visibleUntil=0;int64_t sourceUs=0,startUs=0;unsigned height=0,fps=0,seconds=120;
-    bool visible(uint64_t now) const{return enabled && (paused || now<visibleUntil);}
+    bool visible(uint64_t now) const{return enabled && visibleUntil && (paused || now<visibleUntil);}
     void show(uint64_t now,bool hold){paused=hold;visibleUntil=now+5000000;}
     static void text(uint32_t* pixels,int x,int y,const char* str,int scale,unsigned width,unsigned height){
         static const uint8_t digits[10][7]={{14,17,19,21,25,17,14},{4,12,4,4,4,4,14},{14,17,1,2,4,8,31},{30,1,1,14,1,1,30},{2,6,10,18,31,2,2},{31,16,16,30,1,1,30},{14,16,16,30,17,17,14},{31,1,2,4,8,8,8},{14,17,17,14,17,17,14},{14,17,17,15,1,1,14}};

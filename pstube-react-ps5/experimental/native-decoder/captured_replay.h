@@ -1,4 +1,5 @@
 #pragma once
+#include "../../src/shared/app_storage.h"
 namespace pstube_native {
 struct CapturedFileInput {
     FILE* file=nullptr; AVIOContext* io=nullptr;
@@ -33,11 +34,7 @@ inline bool replayCapturedCase(DecoderApi& api,NativePresenter& presenter,Log lo
         if(ok)ok=decoded.open() && stream.start() && stream.prebuffer(std::min(96u,visible)) && decoded.start() && decoded.prebuffer();
         while(ok && sink.displayed<visible){if(stopRequested && stopRequested(stopContext)){cancelled=true;break;}SceVideodec2OutputInfo picture{};int64_t pts=-1;if(!decoded.front(picture,pts)){ok=false;break;}sink.shown=true;sink.pending=true;sink.pts=pts;ok=YouTubeMotionSink::consume(&sink,picture);decoded.pop();}
         bool decodedOk=cancelled?decoded.finishCancelled():decoded.finish(ok);bool streamOk=stream.finish();ok=ok && decodedOk && streamOk && (cancelled || sink.displayed==visible);bool released=decoded.close();bool streamClosed=stream.close();
-#ifdef PSTUBE_HTTP_HOST
-        const char* root="/tmp/";
-#else
-        const char* root="/data/";
-#endif
+        const char* root=PSTUBE_LOGS "/";
         char samples[160];snprintf(samples,sizeof(samples),"%spstube-react-native-v200-replay-%03u-p%u-pictures.bin",root,capture,pipeline);bool saved=audit.saveSamples(samples);bool auditClosed=audit.close();ok=ok && released && streamClosed && auditClosed;
         presenter.report(w,h);log("captured_replay_result capture=%u pipeline=%u ok=%d cancelled=%d expected=%u displayed=%llu first_pts_us=%lld last_pts_us=%lld samples_saved=%d no_network=1 no_audio=1",capture,pipeline,ok,cancelled,visible,(unsigned long long)sink.displayed,(long long)sink.firstPts,(long long)sink.lastPts,saved);
     }
@@ -47,7 +44,7 @@ inline bool replayCapturedCase(DecoderApi& api,NativePresenter& presenter,Log lo
 inline bool runCapturedReplayComparison(DecoderApi& api,NativePresenter& presenter,NativeControls& controls,Log log,uint64_t (*clockUs)()){
     bool allOk=true;presenter.configurePlayerUi(false,0,0,0,0);presenter.setParallelPresentation(true);presenter.setPrepareBeforeDeadline(true);presenter.setMotionReference(false,false);
     auto stop=[](void* context){uint32_t buttons=0;return !static_cast<NativeControls*>(context)->readMenu(buttons) || (buttons&(PS5_PAD_BUTTON_CIRCLE|PS5_PAD_BUTTON_OPTIONS));};
-    for(unsigned capture:{2u,4u})for(unsigned pipeline:{4u,1u}){char path[160];snprintf(path,sizeof(path),"/data/pstube-react-native-v139-audit-%03u-ZZYuIgDB32o-source.ivf",capture);if(!presenter.replayBanner(capture,pipeline))return false;for(unsigned i=0;i<200;++i){if(stop(&controls))return allOk;sceKernelUsleep(5000);}bool cancelled=false;bool ok=replayCapturedCase(api,presenter,log,clockUs,path,capture,pipeline,60,stop,&controls,cancelled);allOk=ok && allOk;if(cancelled)return allOk;}
+    for(unsigned capture:{2u,4u})for(unsigned pipeline:{4u,1u}){char path[160];snprintf(path,sizeof(path),PSTUBE_LOGS "/pstube-react-native-v139-audit-%03u-ZZYuIgDB32o-source.ivf",capture);if(!presenter.replayBanner(capture,pipeline))return false;for(unsigned i=0;i<200;++i){if(stop(&controls))return allOk;sceKernelUsleep(5000);}bool cancelled=false;bool ok=replayCapturedCase(api,presenter,log,clockUs,path,capture,pipeline,60,stop,&controls,cancelled);allOk=ok && allOk;if(cancelled)return allOk;}
     presenter.setPrepareBeforeDeadline(false);return allOk;
 }
 #endif

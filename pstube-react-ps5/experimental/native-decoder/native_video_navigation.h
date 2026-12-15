@@ -4,6 +4,9 @@
 
 namespace pstube_native {
 enum class VideoNavigationAction { Unavailable, Restart, ChangeVideo };
+inline unsigned posterSecondsRemaining(uint64_t elapsedUs){
+    return elapsedUs>=5000000?0:5-unsigned(elapsedUs/1000000);
+}
 
 class NativeVideoNavigation {
     size_t previous=SIZE_MAX,next=SIZE_MAX;

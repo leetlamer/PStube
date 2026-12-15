@@ -8,6 +8,9 @@ extern "C" {
 #include <limits.h>
 namespace pstube_native {
 class HttpRangeReader {
+    using SegmentRead=int(*)(void*,uint8_t*,int,std::atomic<bool>&,uint64_t&);
+    SegmentRead segmentRead=nullptr;
+    void* segmentContext=nullptr;
     size_t windowBytes=512u*1024;uint64_t (*timer)()=nullptr;uint64_t fetchUs=0,maxFetchUs=0,slowFetches=0;
     std::atomic<bool>* externalStop=nullptr;CURL* connection=nullptr;Log log;uint64_t length,position=0,cacheAt=0;size_t cached=0,received=0;
     uint8_t* externalCache=nullptr;uint8_t* cache=nullptr;bool https=false;char redirect[8192]{},url[8192]{},caPath[256]{},agent[1024]{};std::atomic<bool> cancelled{false};bool failed=false,rangeSeen=false,lengthSeen=false;
@@ -79,15 +82,24 @@ public:
     bool configureWindow(size_t bytes){if(cache || requests || (externalCache && bytes!=windowBytes) || bytes<512u*1024 || bytes>4u*1024*1024 || (bytes&(bytes-1)) || (byteBudget && byteBudget<bytes))return false;windowBytes=bytes;return true;}
     bool setClock(uint64_t (*clock)()){if(requests)return false;timer=clock;return true;}
     bool setCancellationFlag(std::atomic<bool>* flag){if(requests)return false;externalStop=flag;return true;}
+    void attachSegmentReader(void* context,SegmentRead read){segmentContext=context;segmentRead=read;}
+    bool isSegmented()const{return segmentRead!=nullptr;}
     void cancel(){cancelled=true;}
     static void cancelInput(void* p){static_cast<HttpRangeReader*>(p)->cancel();}
-    int read(uint8_t* output,int amount){if(externalStop && externalStop->load())cancelled=true;if(amount<=0)return AVERROR(EINVAL);if(cancelled)return AVERROR_EXIT;if(failed)return AVERROR(EIO);if(position==length)return AVERROR_EOF;size_t at=0;
+    int read(uint8_t* output,int amount){if(externalStop && externalStop->load())cancelled=true;if(amount<=0)return AVERROR(EINVAL);if(cancelled)return AVERROR_EXIT;if(failed)return AVERROR(EIO);if(segmentRead){
+            auto& stop=externalStop?*externalStop:cancelled;
+            int rc=segmentRead(segmentContext,output,amount,stop,wireBytes);
+            if(rc>0){delivered+=unsigned(rc);position+=unsigned(rc);}
+            else if(rc!=AVERROR_EOF && rc!=AVERROR_EXIT)failed=true;
+            return rc;
+        }
+        if(position==length)return AVERROR_EOF;size_t at=0;
         while(at<static_cast<size_t>(amount) && position<length){if(cancelled)return at?static_cast<int>(at):AVERROR_EXIT;
             if(!cached || position<cacheAt || position-cacheAt>=cached){if(!fetch())return at?static_cast<int>(at):cancelled?AVERROR_EXIT:AVERROR(EIO);}else ++hits;
             size_t available=cached-static_cast<size_t>(position-cacheAt),n=static_cast<size_t>(amount)-at;if(n>available)n=available;memcpy(output+at,cache+(position-cacheAt),n);if(checksumEnabled){if(position!=checksumPosition)checksumSequential=false;else{checksum=av_crc(av_crc_get_table(AV_CRC_32_IEEE_LE),checksum,output+at,n);checksumPosition+=n;}}position+=n;at+=n;delivered+=n;
         }return static_cast<int>(at);
     }
-    int64_t seek(int64_t offset,int whence){if(whence==AVSEEK_SIZE)return static_cast<int64_t>(length);whence&=~AVSEEK_FORCE;if(cancelled)return AVERROR_EXIT;
+    int64_t seek(int64_t offset,int whence){if(segmentRead)return AVERROR(ENOSYS);if(whence==AVSEEK_SIZE)return static_cast<int64_t>(length);whence&=~AVSEEK_FORCE;if(cancelled)return AVERROR_EXIT;
         int64_t base=whence==SEEK_SET?0:whence==SEEK_CUR?static_cast<int64_t>(position):whence==SEEK_END?static_cast<int64_t>(length):-1;
         if(base<0 || (offset>0 && base>INT64_MAX-offset) || (offset<0 && offset< -base))return AVERROR(EINVAL);int64_t target=base+offset;if(target<0 || static_cast<uint64_t>(target)>length)return AVERROR(EINVAL);position=static_cast<uint64_t>(target);++seeks;return target;
     }

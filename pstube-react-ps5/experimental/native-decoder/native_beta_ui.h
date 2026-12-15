@@ -1,5 +1,6 @@
-#include "navigation_repeat.h"
 #pragma once
+#include "../../src/shared/app_storage.h"
+#include "navigation_repeat.h"
 #include "../../src/shared/app_ui.h"
 #include "native_ui_font.h"
 #include <memory>
@@ -38,8 +39,8 @@ class NativeThumbnailJob {
             std::lock_guard<std::mutex> lock(decodeMutex);
             if(cancel.load())return false;
             const bool tall=portrait || portraitIds.count(packet.id);
-            const unsigned width=packet.square?96:tall?270:480;
-            const unsigned height=packet.square?96:tall?480:270;
+            const unsigned width=packet.square?96:tall?324:576;
+            const unsigned height=packet.square?96:tall?576:324;
             const size_t pixels=size_t(width)*height;
             auto storage=std::make_shared<DirectVideoRangeCache>(api,log);
             log("native_ui_thumbnail_decode_begin id=%s bytes=%zu owner=worker",packet.id.c_str(),packet.count);
@@ -141,11 +142,11 @@ class NativeThumbnailJob {
     }
 public:
     bool cachePublished=false,portrait=false;std::atomic<bool> cancel{false};
-    NativeThumbnailJob(const std::vector<smarttube::Video>& list,Log logger,DecoderApi& decoderApi,const std::map<std::string,std::shared_ptr<smarttube::Image>>& cached,const smarttube::Preferences& options,bool vertical=false,const std::string& auth="",bool imagesOnly=false,std::set<std::string> shortsIds={}):preferences(options),authorization(auth),videos(list),images(cached),log(logger),api(decoderApi),portraitIds(std::move(shortsIds)){portrait=vertical;if(videos.size()>128)videos.resize(128);for(const auto& video:videos)if(!imagesOnly && video.browseId.empty())brandingVideos.push_back(video);if(images.size()>96){for(auto at=images.begin();at!=images.end() && images.size()>64;){bool visible=false;for(const auto& item:videos)if(item.id==at->first)visible=true;if(!visible)at=images.erase(at);else ++at;}}videos.erase(std::remove_if(videos.begin(),videos.end(),[&](const smarttube::Video& video){auto it=images.find(video.id);if(it==images.end())return false;
+    NativeThumbnailJob(const std::vector<smarttube::Video>& list,Log logger,DecoderApi& decoderApi,const std::map<std::string,std::shared_ptr<smarttube::Image>>& cached,const smarttube::Preferences& options,bool vertical=false,const std::string& auth="",bool imagesOnly=false,std::set<std::string> shortsIds={}):preferences(options),authorization(auth),videos(list),images(cached),log(logger),api(decoderApi),portraitIds(std::move(shortsIds)){portrait=vertical;if(videos.size()>128)videos.resize(128);for(const auto& video:videos)if(!imagesOnly && video.browseId.empty())brandingVideos.push_back(video);if(images.size()>72){for(auto at=images.begin();at!=images.end() && images.size()>48;){bool visible=false;for(const auto& item:videos)if(item.id==at->first)visible=true;if(!visible)at=images.erase(at);else ++at;}}videos.erase(std::remove_if(videos.begin(),videos.end(),[&](const smarttube::Video& video){auto it=images.find(video.id);if(it==images.end())return false;
             const auto& img=it->second;
             const bool square=!video.browseId.empty() && video.badge=="Channel";
             const bool tall=portrait || portraitIds.count(video.id);
-            if(img && img->width==(square?96:tall?270:480) && img->height==(square?96:tall?480:270))return true;
+            if(img && img->width==(square?96:tall?324:576) && img->height==(square?96:tall?576:324))return true;
             images.erase(it);return false;}),videos.end());}
     bool start(){for(auto& slot:transfers){slot=std::make_shared<DirectVideoRangeCache>(api,log);if(!slot->open(524288)){log("native_thumbnail_transfer_pool_failed=1");return false;}}log("native_thumbnail_transfer_pool mapped_slots=2 slot_bytes=524288 heap_payload=0");pthread_attr_t attr;int rc=pthread_attr_init(&attr);if(rc)return false;rc=pthread_attr_setstacksize(&attr,1024*1024);if(!rc)rc=pthread_create(&worker,&attr,+[](void* context)->void*{auto* self=static_cast<NativeThumbnailJob*>(context);entry(self);self->imageDone=true;return nullptr;},this);pthread_attr_destroy(&attr);started=!rc;if(started && !brandingVideos.empty()){const auto* prepared=nativeWorkerAttributes.get();if(preferences.communityMetrics && prepared){
             int rc=pthread_create(&ratingsWorker,prepared,+[](void* context)->void*{
@@ -174,13 +175,13 @@ public:
 enum class PosterAction { Back, Retry, Error };
 inline PosterAction nativeEventPoster(DecoderApi& api,NativePresenter& presenter,NativeControls& controls,
         smarttube::Canvas& canvas,smarttube::BrowseView& view,const smarttube::Video& video,
-        smarttube::BroadcastState state,const smarttube::Preferences& prefs,Log log,bool viewerCheck){
+        smarttube::BroadcastState state,const smarttube::Preferences& prefs,Log log){
     std::vector<smarttube::Video> item{video};
     std::map<std::string,std::shared_ptr<smarttube::Image>> images;
     auto cached=view.thumbnails.find(video.id);
     if(cached!=view.thumbnails.end())images.emplace(*cached);
     std::unique_ptr<NativeThumbnailJob> fetch;
-    if(!viewerCheck && images.empty()){
+    if(images.empty()){
         fetch.reset(new NativeThumbnailJob(item,log,api,images,prefs,false,"",true));
         if(!fetch->start())fetch.reset();
     }
@@ -193,18 +194,13 @@ inline PosterAction nativeEventPoster(DecoderApi& api,NativePresenter& presenter
         bool ready=found!=images.end() && found->second;
         if(!drawn || ready!=hasArtwork){
             if(!presenter.beginBetaUi(canvas))return PosterAction::Error;
-            if(viewerCheck){
-                smarttube::drawPlaybackCheck(canvas,video,NativePlaybackError,NativeSignedPlaybackIssue,view.linked);
-            }else{
-                canvas.rect(0,0,1920,1080,0xff10151c);
-                if(ready){canvas.image(*found->second,{0,0,1920,1080});view.thumbnails[video.id]=found->second;}
-                canvas.rect(0,826,1920,254,0xff0b1017);
-                canvas.text(video.title,64,850,38,0xffffffff,1780);
-                canvas.text(state==smarttube::BroadcastState::Upcoming?"Upcoming live stream":"This live stream has ended",64,916,31,0xffffffff,1780);
-                canvas.text("Cross  Check again     Circle  Back",64,990,23,0xffc2d0e0,1780);
-            }
+            canvas.rect(0,0,1920,1080,0xff10151c);
+            if(ready){canvas.image(*found->second,{0,0,1920,1080});view.thumbnails[video.id]=found->second;}
+            canvas.rect(0,826,1920,254,0xff0b1017);
+            canvas.text(video.title,64,850,38,0xffffffff,1780);
+            canvas.text(state==smarttube::BroadcastState::Upcoming?"Upcoming live stream":"This live stream has ended",64,916,31,0xffffffff,1780);
+            canvas.text("Cross  Check again     Circle  Back",64,990,23,0xffc2d0e0,1780);
             if(!presenter.finishBetaUi())return PosterAction::Error;
-            log("native_event_poster id=%s state=%s artwork=%d",video.id.c_str(),viewerCheck?"viewer_action":state==smarttube::BroadcastState::Upcoming?"upcoming":"ended",ready);
             drawn=true;hasArtwork=ready;
         }
         uint32_t buttons=0;if(!controls.readMenu(buttons))return PosterAction::Error;
@@ -216,6 +212,7 @@ inline PosterAction nativeEventPoster(DecoderApi& api,NativePresenter& presenter
 }
 inline bool runNativeBetaUi(DecoderApi& api,NativePresenter& presenter,NativeControls& controls,Log log,uint64_t (*clockUs)()){
     #ifdef PSTUBE_PREPARED_TRUST
+    log("live_full_trust_prepared ok=%d",nativePrimeFullTrust());
     log("account_trust_prepared ok=%d anchors=10 verification_enabled=1",nativePrimeAccountTrust());
 #endif
     smarttube::Canvas canvas;if(!canvas.loadFontMemory(NativeUiFont,sizeof(NativeUiFont)))return false;canvas.loadSymbolFont(NativeSymbolFont);canvas.loadIcons();
@@ -227,11 +224,11 @@ inline bool runNativeBetaUi(DecoderApi& api,NativePresenter& presenter,NativeCon
     struct Binding{NativePresenter& presenter;NativeControls& controls;~Binding(){NativeQueuePlaybackAction=nullptr;NativePollPlaybackActions=nullptr;NativeAsyncContext=nullptr;NativeFeatureHandler=nullptr;NativeFeatureContext=nullptr;NativeReadMenu=nullptr;NativeReadMenuContext=nullptr;NativeChannelImage.reset();NativeCaptions.clear();controls.setDialogs(nullptr,nullptr,nullptr);presenter.bindBetaUi(nullptr);NativePreviewImages.clear();NativePreparedStoryboard={};}} binding{presenter,controls};presenter.bindBetaUi(&canvas);
     NativePlaybackDialogs dialogs(api,presenter,controls,log,clockUs);controls.setDialogs(NativePlaybackDialogs::seekAction,NativePlaybackDialogs::optionsAction,&dialogs);controls.setTransport(NativePlaybackDialogs::transportAction,NativePlaybackDialogs::pollChannelArtwork);controls.setAutomatic(NativePlaybackDialogs::automaticAction);
     NativeWatchHistory history(log);NativeAsyncActions actions(log,clockUs);NativeAsyncContext=&actions;NativeQueuePlaybackAction=NativeAsyncActions::enqueue;NativePollPlaybackActions=NativeAsyncActions::collect;
-    smarttube::CarouselMotion sidebarMotion,verticalMotion;std::vector<smarttube::CarouselMotion> shelfMotion;smarttube::CarouselMotion channelMotion;smarttube::Library library;const char* libraryPath="/data/pstube-react-native-library.json";library.load(libraryPath);
+    smarttube::CarouselMotion sidebarMotion,verticalMotion;std::vector<smarttube::CarouselMotion> shelfMotion;smarttube::CarouselMotion channelMotion;smarttube::Library library;const char* libraryPath=PSTUBE_SETTINGS "/pstube-react-native-library.json";library.load(libraryPath);
     probe::NetworkPreferences networkPreferences;if(!nativeNetworkStartup(networkPreferences,canvas,presenter,controls,log))return false;
     probe::BetaAccount account([&](const smarttube::Request& request,size_t limit){return nativeAccountFetch(request,limit,log);},false);
     NativeFeatureUi featureUi(account,canvas,presenter,controls,log,clockUs);NativeFeatureHandler=NativeFeatureUi::action;NativeFeatureContext=&featureUi;NativeReadMenu=+[](void* p,uint32_t& buttons){return static_cast<NativeControls*>(p)->readMenu(buttons);};NativeReadMenuContext=&controls;
-    smarttube::BrowseView view;view.accountImageSize=88;view.accountImageRound=true;view.guestOnly=false;view.buildLabel="PStube 2.0.0";view.menuItems={smarttube::Home,smarttube::Search,smarttube::Subscriptions,smarttube::Channels,smarttube::Playlists,smarttube::AccountHistory,smarttube::Liked,smarttube::Music,smarttube::Gaming,smarttube::Live,smarttube::News,smarttube::Shorts,smarttube::Favorites,smarttube::LocalHistory,smarttube::Settings,smarttube::Quit};view.controlHint="D-pad Browse · CROSS Play · SQUARE Favorite · TRIANGLE Search · LEFT Menu · OPTIONS Exit";view.sidebar=false;view.library=&library;
+    smarttube::BrowseView view;view.accountImageSize=88;view.accountImageRound=true;view.guestOnly=false;view.buildLabel="PStube 2.1.0";view.menuItems={smarttube::Home,smarttube::Search,smarttube::Subscriptions,smarttube::Channels,smarttube::Playlists,smarttube::AccountHistory,smarttube::Liked,smarttube::Music,smarttube::Gaming,smarttube::Live,smarttube::News,smarttube::Shorts,smarttube::Favorites,smarttube::LocalHistory,smarttube::Settings,smarttube::Quit};view.controlHint="D-pad Browse · CROSS Play · SQUARE Favorite · TRIANGLE Search · LEFT Menu · OPTIONS Exit";view.sidebar=false;view.library=&library;
     std::unique_ptr<NativeChannelDirectory> directory;std::unique_ptr<NativeCatalogJob> catalog;std::unique_ptr<NativeThumbnailJob> thumbnails;smarttube::Keyboard keyboard;bool typing=false,settings=false;int settingsGroup=-1;unsigned settingsCard=0;unsigned setting=0,quality=library.preferences.height==1080?1080:library.preferences.height==1440?1440:2160;uint32_t previous=0;NavigationRepeat navigationRepeat;size_t thumbnailWindow=SIZE_MAX,thumbnailShelf=SIZE_MAX;unsigned uiFrames=0;uint64_t selectedAt=clockUs(),lastDraw=0;bool allOk=true;
     smarttube::Request pageRequest;std::string feedToken;std::set<std::string> usedTokens;bool appending=false;size_t appendRow=SIZE_MAX;
     uint64_t channelDue=0;size_t avatarWindow=SIZE_MAX,avatarEnd=0;bool channelImagesDirty=false;
@@ -393,6 +390,9 @@ inline bool runNativeBetaUi(DecoderApi& api,NativePresenter& presenter,NativeCon
             if(typing && keyboard.editing)repeat|=PS5_PAD_BUTTON_LEFT|PS5_PAD_BUTTON_RIGHT;
             pressed|=navigationRepeat.update(buttons&repeat,clockUs());
         }else navigationRepeat.reset();
+        if(!view.status.empty() && (pressed&(PS5_PAD_BUTTON_UP|PS5_PAD_BUTTON_DOWN|PS5_PAD_BUTTON_LEFT|PS5_PAD_BUTTON_RIGHT|PS5_PAD_BUTTON_L1|PS5_PAD_BUTTON_R1))){
+            view.status.clear();
+        }
         if(pressed&PS5_PAD_BUTTON_OPTIONS)break;
         if(typing){
             if(pressed&PS5_PAD_BUTTON_CIRCLE){
@@ -414,9 +414,11 @@ inline bool runNativeBetaUi(DecoderApi& api,NativePresenter& presenter,NativeCon
                     if(!saved)view.status="Could not save recent searches";
                 }
             }
-        }else if(pressed&PS5_PAD_BUTTON_TRIANGLE){openSearch();}
+        }else if(pressed&PS5_PAD_BUTTON_TRIANGLE){
+            openSearch();
+        }
         else if(view.sidebar){int at=0;for(size_t i=0;i<view.menuItems.size();++i)if(view.menuItems[i]==view.menu)at=static_cast<int>(i);
-            if(pressed&PS5_PAD_BUTTON_UP){if(view.menu<0){}else if(at==0)view.menu=-1;else {--at;view.menu=view.menuItems[at];}}if(pressed&PS5_PAD_BUTTON_DOWN){at=view.menu<0?0:(at+1)%view.menuItems.size();view.menu=view.menuItems[at];}
+            if(pressed&PS5_PAD_BUTTON_UP){if(view.menu<0 && !view.menuItems.empty())view.menu=view.menuItems.back();else if(at==0)view.menu=-1;else {--at;view.menu=view.menuItems[at];}}if(pressed&PS5_PAD_BUTTON_DOWN){at=view.menu<0?0:(at+1)%view.menuItems.size();view.menu=view.menuItems[at];}
             if(pressed&PS5_PAD_BUTTON_CROSS){if(view.menu==smarttube::Quit){log("native_ui_quit source=sidebar cleanup=normal");break;}if(view.menu<0){accountRequested=true;}else if(view.menu==smarttube::Search){openSearch();}else section(view.menu,"");if(!typing)view.sidebar=false;}
             if(pressed&(PS5_PAD_BUTTON_RIGHT|PS5_PAD_BUTTON_CIRCLE)){view.menu=activeMenu;view.sidebar=false;log("native_ui_navigation return_to_content=1 reload=0 active=%d images=%zu",activeMenu,view.thumbnails.size());}
          }else if(settings){
@@ -469,43 +471,34 @@ inline bool runNativeBetaUi(DecoderApi& api,NativePresenter& presenter,NativeCon
                 navigationRepeat.reset();history.finish();actions.finish();auto video=view.videos[view.selected];if(!video.browseId.empty()){stopJobs();view.videos.clear();view.shelves.clear();view.shelfOffsets.clear();shelfMotion.clear();view.channelList=false;view.selected=0;view.heading=video.title;catalog.reset(new NativeCatalogJob(log,account.browse(video.browseId,"",video.badge=="Channel"?(video.browseId.compare(0,2,"UC")==0?"EgZ2aWRlb3PyBgQKAjoA":video.browseParams):video.browseParams),false,0,video.badge=="Channel"?video.browseId:std::string()));view.busy=catalog->start();continue;}presenter.setBetaVideo(video);lastInputPoll=0;stopJobs(false);
                 NativeBufferLevel=library.preferences.bufferLevel;NativeHdrEnabled=library.preferences.hdrEnabled;NativeEndMode=unsigned(library.preferences.endMode);NativeCommunityMetrics=library.preferences.communityMetrics;NativeFpsCorrection=library.preferences.fpsCorrection;NativeSponsorEnabled=library.preferences.sponsorMute;NativeSponsorCategories=library.preferences.sponsorCategories;NativeSponsorMinimum=library.preferences.sponsorMinimum;NativeSponsorNotices=library.preferences.sponsorNotices;NativeServiceVideoId.clear();
                 int64_t resume=static_cast<int64_t>(library.resume(video.id))*1000;log("native_ui_play id=%s height=%u resume_us=%lld",video.id.c_str(),quality,(long long)resume);
+
                 bool ok=true,saved=false,checkServer=false;for(;;){
                     dialogs.navigation.selectListPosition(view.videos,view.selected);
                     presenter.setBetaVideo(video);
                     auto state=!checkServer && video.badge=="UPCOMING"?smarttube::BroadcastState::Upcoming:smarttube::BroadcastState::Unknown;
-                    bool viewerCheck=false;
                     checkServer=false;
                     if(state==smarttube::BroadcastState::Unknown){
                     if(!presenter.beginBetaUi(canvas)){allOk=false;ok=false;break;}smarttube::drawLoading(canvas,video,"Loading Video");if(!presenter.finishBetaUi()){allOk=false;ok=false;break;}
-                    const bool authorized=account.authorizePlayback(NativeAccessToken);
-                    log("native_playback_account linked=%d bearer_ready=%d refresh_failed=%d",
-                        account.oauth.linked(),!NativeAccessToken.empty(),!authorized);
-                    if(!authorized){
-                        NativePlaybackError="Could not refresh your saved account. Try again or select Guest in Accounts.";
+                    if(!account.authorizePlayback(NativeAccessToken)){
+                        resetTvPlaybackSession();
+                        NativePlaybackError="Could not refresh the selected account. Try again from Accounts.";
+                        log("native_playback_account refresh_failed=1");
                         ok=false;
                         break;
                     }
                     controls.setVideoNavigation(NativePlaybackDialogs::videoAction);
                     const bool liveSelection=activeMenu==smarttube::Live || video.badge=="LIVE" || video.badge=="Live" || video.badge=="LIVE NOW" || video.badge=="UPCOMING";
-                    ok=probeRealYouTube(api,presenter,log,clockUs,false,quality,resume,&resume,video.id.c_str(),liveSelection);dialogs.finishChannelArtwork();controls.setVideoNavigation(nullptr);
-                        if(!ok){
-                            state=NativeBroadcast;
-                            viewerCheck=NativeViewerActionRequired && !NativeRequestedVideoLive;
-                            if(NativeViewerActionRequired && NativeRequestedVideoLive && state==smarttube::BroadcastState::Unknown){
-                                NativePlaybackError="YouTube requires verification before providing this live stream.";
-                                log("native_live_unavailable verification_required=1 returned_to_browse=1");
-                                break;
-                            }
-                        }
+                    ok=probeRealYouTube(api,presenter,log,clockUs,false,quality,resume,&resume,video.id.c_str(),liveSelection,video.playbackPlaylistId);dialogs.finishChannelArtwork();controls.setVideoNavigation(nullptr);
+                    if(!ok)state=NativeBroadcast;
                     }
-                    if(state!=smarttube::BroadcastState::Unknown || viewerCheck){
-                        auto choice=nativeEventPoster(api,presenter,controls,canvas,view,video,state,library.preferences,log,viewerCheck);
+                    if(state!=smarttube::BroadcastState::Unknown){
+                        auto choice=nativeEventPoster(api,presenter,controls,canvas,view,video,state,library.preferences,log);
                         if(choice==PosterAction::Retry){checkServer=true;continue;}
                         ok=choice==PosterAction::Back;if(!ok)allOk=false;
                         break;
                     }
                     if(ok)library.watched(video);
-                    history.start(NativeHistoryPlaybackUrl,NativeHistoryWatchUrl,NativeAccessToken,NativeHistoryPositionUs,NativeHistoryPlayedUs,video.id,NativeHistoryDurationUs,NativeHistoryStartUs,NativeTvVisitor,NativePlaybackCompleted);log("native_ui_play_result id=%s ok=%d resume_us=%lld completed=%d",video.id.c_str(),ok,(long long)resume,NativePlaybackCompleted);
+                    history.start(NativeHistoryPlaybackUrl,NativeHistoryWatchUrl,NativeAccessToken,NativeHistoryPositionUs,NativeHistoryPlayedUs,video.id,NativeHistoryDurationUs,NativeHistoryStartUs,activeTvVisitor(),NativePlaybackCompleted);log("native_ui_play_result id=%s ok=%d resume_us=%lld completed=%d",video.id.c_str(),ok,(long long)resume,NativePlaybackCompleted);
                     if(resume>=0)library.remember(video.id,static_cast<unsigned>(resume/1000));library.preferences.hdrEnabled=NativeHdrEnabled;library.preferences.endMode=static_cast<smarttube::EndMode>(NativeEndMode);
                     saved=library.save(libraryPath);if(!saved)log("native_ui_library_save_failed=1");
                     if(!ok || !NativeOpenChannel.empty())break;
@@ -517,10 +510,11 @@ inline bool runNativeBetaUi(DecoderApi& api,NativePresenter& presenter,NativeCon
                 }if(!allOk)break;if(!ok)NativeVideoDescription.clear();
                 if(!NativeOpenChannel.empty()){auto channelId=NativeOpenChannel;auto request=account.browse(channelId,"","EgZ2aWRlb3PyBgQKAjoA");NativeOpenChannel.clear();directory.reset();channelDue=0;channelImagesDirty=false;view.channelRail.clear();view.channelList=false;view.shelves.clear();view.videos.clear();view.heading=NativeFeatures.channelName;view.selected=0;catalog.reset(new NativeCatalogJob(log,request,false,0,channelId));view.busy=catalog->start();continue;}
                 if(NativeLastVideoInfo.id==video.id)for(auto& item:view.videos)if(item.id==video.id){if(!NativeLastVideoInfo.title.empty())item.title=NativeLastVideoInfo.title;if(!NativeLastVideoInfo.channel.empty())item.channel=NativeLastVideoInfo.channel;if(!NativeLastVideoInfo.views.empty())item.views=NativeLastVideoInfo.views;if(!NativeLastVideoInfo.published.empty())item.published=NativeLastVideoInfo.published;NativeFeatures.apply(item);}
-                actions.finish();if(!saved && !library.save(libraryPath))log("native_ui_library_save_failed=1");view.status=ok?"":NativePlaybackError.empty()?"Playback failed. Try again or choose a lower resolution.":NativePlaybackError;startThumbnails();if(!controls.readMenu(previous)){allOk=false;break;}
+                actions.finish();if(!saved && !library.save(libraryPath))log("native_ui_library_save_failed=1");view.status=ok?"":NativePlaybackError.empty()?"Playback failed. Try again or choose a lower resolution.":NativePlaybackError;
+                startThumbnails();if(!controls.readMenu(previous)){allOk=false;break;}
             }
         }
-        if(accountRequested){history.finish();actions.finish();stopJobs();if(!nativeAccountScreen(account,canvas,presenter,controls,log)){allOk=false;break;}accountRequested=false;lastSearch.clear();NativeAccessToken.clear();NativeTvVisitor.clear();NativeFeaturesVideoId.clear();view.accountImage=nativeAccountAvatar(account,api,log);view.linked=account.oauth.linked();view.accountName=account.profile.name;section(smarttube::Home,"");view.sidebar=true;if(!controls.readMenu(previous)){allOk=false;break;}}
+        if(accountRequested){history.finish();actions.finish();stopJobs();if(!nativeAccountScreen(account,canvas,presenter,controls,log)){allOk=false;break;}accountRequested=false;lastSearch.clear();NativeAccessToken.clear();resetTvPlaybackSession();NativeFeaturesVideoId.clear();view.accountImage=nativeAccountAvatar(account,api,log);view.linked=account.oauth.linked();view.accountName=account.profile.name;section(smarttube::Home,"");view.sidebar=true;if(!controls.readMenu(previous)){allOk=false;break;}}
         view.linked=account.oauth.linked();view.accountName=account.profile.name;view.description=view.selected<view.videos.size() && view.videos[view.selected].id==NativeLastVideoInfo.id?NativeVideoDescription:"";
         if(pressed)selectedAt=clockUs();uint64_t now=clockUs();if(now-lastDraw>=16667 || pressed){view.selectedSeconds=double(now-selectedAt)/1000000;view.sidebarExpansion=sidebarMotion.step(view.sidebar?1:0,double(now)/1000000);size_t activeRow=smarttube::selectedShelf(view.shelves,view.selected);view.verticalOffset=verticalMotion.step(!view.shelves.empty()?double(activeRow):view.channelList && !view.channelRail.empty()?double(view.selected/3):view.channelList?double(smarttube::resultFirst(view.selected,true)):view.shorts?double(view.selected/5):double(view.selected/smarttube::ResultColumns),double(now)/1000000);for(size_t row=0;row<view.shelves.size();++row){auto& shelf=view.shelves[row];size_t cursor=row==activeRow?view.selected-shelf.first:shelf.cursor;view.shelfOffsets[row]=shelfMotion[row].step(smarttube::carouselTarget(cursor,shelf.count,shelf.portrait?5:3),double(now)/1000000);}view.controlHint=view.channelList && !view.channelRail.empty()?"UP / DOWN Browse channels · RIGHT Videos · CROSS Play · LEFT Back":"D-pad Browse · CROSS Play · SQUARE Favorite · TRIANGLE Search · LEFT Menu · OPTIONS Exit";view.channelOffset=channelMotion.step(double(view.channelCursor>=7?view.channelCursor-6:0),double(now)/1000000);view.subtitle=std::to_string(quality)+"p maximum · Native VP9 · L1/R1 Category · SQUARE Favorite";
             if(!presenter.beginBetaUi(canvas)){allOk=false;break;}if(uiFrames<40)log("native_ui_frame_begin frame=%u images=%zu",uiFrames,view.thumbnails.size());view.contentHidden=settings;

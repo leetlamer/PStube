@@ -1,3 +1,4 @@
+#include "../../src/shared/app_storage.h"
 // PStube data-only decoder probe. This is not a registered-title installer.
 #include "decoder_session.h"
 #include "../../src/ivf.h"
@@ -176,14 +177,16 @@ __attribute__((used,section(".data.rel.ro")))
 const char* const nativeProbeName="PStube Native Probe 0.21";
 int main(int argc,char** argv) {
     noteEpoch=microseconds();
+    const bool storageReady=appStorage::prepare();
 #ifndef PSTUBE_REGISTERED_TITLE
+    (void)storageReady;
     (void)argc;(void)argv;
-    logFile=fopen("/data/pstube-react-native-v046.log","w");
+    logFile=appStorage::writeFile(PSTUBE_LOGS "/probe.log");
     if(!logFile) return 1;
     note("PStube Native Probe 0.21 context=websrv_payload guarded=1");
     note("native_calls_blocked=1 reason=registered_title_runtime_required");
     note("AGC_modules_loaded=0 decoder_calls=0 allocations=0 title_registration=0");
-    note("console_file_writes=/data_only stable_beta_untouched=1");
+    note("console_file_writes=title_only stable_beta_untouched=1");
     using Notify=int(*)(int,void*,size_t,int);
     auto notify=reinterpret_cast<Notify>(dlsym(RTLD_DEFAULT,"sceKernelSendNotificationRequest"));
     if(notify) {struct {char reserved[45];char message[3075];} n{};snprintf(n.message,sizeof(n.message),"PStube: native decoding needs registered-title runtime. Safe probe complete; beta unchanged.");notify(0,&n,sizeof(n),0);}
@@ -192,28 +195,8 @@ int main(int argc,char** argv) {
 #else
     bool decode=true;
     for(int i=1;i<argc;++i) if(strcmp(argv[i],"--decode")==0) decode=true;
-    // ShadowMount exposes /data in this isolated title. Keep diagnostics outside
-    // download0's container so they survive sandbox teardown and FTP can read them.
-    #ifdef PSTUBE_NATIVE_HTTPS
-    logFile=fopen("/data/pstube-v2.0.0.log","a");if(logFile){fprintf(logFile,"\n=== PStube 2.0.0 launch ===\n");fflush(logFile);}
-#elif defined(PSTUBE_NATIVE_HTTP)
-    logFile=fopen("/data/pstube-react-native-title-v046.log","w");
-#elif defined(PSTUBE_NATIVE_BUFFERED)
-    logFile=fopen("/data/pstube-react-native-title-v046.log","w");
-#elif defined(PSTUBE_NATIVE_MEDIA)
-    logFile=fopen("/data/pstube-react-native-title-v046.log","w");
-#elif defined(PSTUBE_NATIVE_AUDIO)
-    logFile=fopen("/data/pstube-react-native-title-v046.log","w");
-#elif defined(PSTUBE_NATIVE_PACED)
-    logFile=fopen("/data/pstube-react-native-title-v046.log","w");
-#elif defined(PSTUBE_NATIVE_PRESENT)
-    logFile=fopen("/data/pstube-react-native-title-v046.log","w");
-#elif defined(PSTUBE_NATIVE_SUSTAINED)
-    logFile=fopen("/data/pstube-react-native-title-v046.log","w");
-#else
-    logFile=fopen("/data/pstube-react-native-title-v046.log","w");
-#endif
-    if(!logFile) logFile=fopen("/download0/pstube-native-v046.log","w");
+    logFile=appStorage::writeFile(PSTUBE_LOGS "/pstube-v2.1.0.log");
+    note("PStube 2.1.0 launch storage_ready=%d",storageReady);
     if(!logFile) note("log_open_failed errno=%d continuing_with_kernel_log=1",errno);
     note("PStube Native Probe 1.08 process=registered_native_title mode=picture software_fallback=0");
     int user=-1;int init=sceUserServiceInitialize(nullptr);int status=sceUserServiceGetInitialUser(&user);

@@ -5,14 +5,17 @@
 #include <algorithm>
 #include <string_view>
 #include "live_sabr.h"
+#include "video_formats.h"
 namespace pstube_native {
+// Higher live resolutions require an explicit numbered video track.
+inline unsigned livePlaylistLimit(unsigned ceiling){return std::min(ceiling,1080u);}
 struct LiveAdaptiveVideo {
     std::string url,agent;
     unsigned width=0,height=0,fps=0,seconds=0;
     bool vp9=false,hevc=false;
     SabrTrack sabr{};
     std::string dashMedia{},dashInit{};
-    unsigned bitrate=0;
+    unsigned bitrate=0,formatId=0;
     bool highRateNumberedVp9() const {
         return !url.empty() && vp9 && !sabr.itag && dashMedia.empty() && quality()>=2160 && fps>=50;
     }
@@ -22,6 +25,17 @@ struct LiveAdaptiveVideo {
     }
     unsigned quality()const{return std::min(width,height);}
 };
+inline VideoFormat liveFormat(const LiveAdaptiveVideo& track){
+    return {track.sabr.itag?VideoDelivery::Server:track.dashMedia.empty()?VideoDelivery::Segments:VideoDelivery::Dash,
+        track.width,track.height,track.fps*1000,track.bitrate?track.bitrate:unsigned(std::max(0,int(track.sabr.bitrate))),
+        track.sabr.itag?unsigned(track.sabr.itag):track.formatId,track.vp9?"VP9":track.hevc?"HEVC":"AVC"};
+}
+inline void rememberLiveTrack(std::vector<LiveAdaptiveVideo>* tracks,const LiveAdaptiveVideo& track){
+    if(!tracks || track.url.empty() || tracks->size()>=64)return;
+    const auto format=liveFormat(track);
+    if(std::none_of(tracks->begin(),tracks->end(),[&](const auto& item){return liveFormat(item)==format;}))
+        tracks->push_back(track);
+}
 // URL-less format listings only describe a potential adaptive stream. Continue
 // comparing playlist and direct renditions until one reaches the selected limit.
 inline bool liveHasTargetRoute(unsigned playlistEdge,const LiveAdaptiveVideo& direct,unsigned ceiling){
@@ -32,7 +46,8 @@ inline bool preferLiveVideo(const LiveAdaptiveVideo& offer,unsigned playlistEdge
     if(offer.url.empty() || offer.quality()>ceiling)return false;
     if(offer.quality()!=playlistEdge)return offer.quality()>playlistEdge;
     // At equal quality keep the playlist if the alternate still needs a media grant.
-    return !offer.sabr.itag && !playlistVp9 && offer.vp9 && offer.fps>=playlistFps;
+    if(offer.sabr.itag || (playlistVp9 && !offer.vp9))return false;
+    return offer.fps>playlistFps || (offer.fps==playlistFps && offer.vp9 && !playlistVp9);
 }
 inline std::string liveSequenceUrl(const std::string& url,const std::string& sequence){
     if(!nativeGoogleMediaOrigin(url) || sequence.empty() || sequence.size()>15 ||
@@ -63,7 +78,7 @@ inline void retainDirectTrack(LiveAdaptiveVideo& best,LiveAdaptiveVideo* interme
     if(prefer(best))best=track;
     if(intermediate && track.quality()>1080 && track.quality()<=1440 && prefer(*intermediate))*intermediate=track;
 }
-inline void considerLiveAdaptive(LiveAdaptiveVideo& best,const smarttube::PlayerInfo& info,const std::string& agent,unsigned ceiling,LiveAdaptiveVideo* intermediate=nullptr){
+inline void considerLiveAdaptive(LiveAdaptiveVideo& best,const smarttube::PlayerInfo& info,const std::string& agent,unsigned ceiling,LiveAdaptiveVideo* intermediate=nullptr,std::vector<LiveAdaptiveVideo>* tracks=nullptr){
     if(!info.live || info.status!="OK")return;
     for(const auto& s:info.streams){
         bool vp9=s.mime.find("vp9")!=std::string::npos || s.mime.find("vp09.00")!=std::string::npos;
@@ -76,21 +91,25 @@ inline void considerLiveAdaptive(LiveAdaptiveVideo& best,const smarttube::Player
            s.liveSegmentSeconds<0 || (!s.liveSegmentSeconds && !s.hasDvrWindow && !liveUrl) || s.liveSegmentSeconds>30 || s.fps<=0 || s.fps>60 ||
            !smarttube::fitsUhd420(s.width,s.height))continue;
         unsigned edge=unsigned(std::min(s.width,s.height));
-        if(edge<720 || (edge<=1080 && !vp9) || edge>ceiling)continue;
+        if(edge>ceiling)continue;
         LiveAdaptiveVideo track{s.url,agent,unsigned(s.width),unsigned(s.height),unsigned(s.fps),unsigned(s.liveSegmentSeconds),vp9,hevc};
         track.bitrate=unsigned(std::max(0,s.bitrate));
-        retainDirectTrack(best,intermediate,track);
+        track.formatId=unsigned(std::max(0,s.itag));
+        rememberLiveTrack(tracks,track);
+        if(edge>=720 && (edge>1080 || vp9))retainDirectTrack(best,intermediate,track);
     }
 }
-inline void considerLiveSabr(LiveAdaptiveVideo& best,const smarttube::PlayerInfo& info,
-                             const smarttube::Request& request,unsigned ceiling){
-    if(!info.live || info.status!="OK" || !nativeGoogleMediaOrigin(info.sabr) || info.videoId.empty() ||
+inline void chooseSabrPair(LiveAdaptiveVideo& best,const smarttube::PlayerInfo& info,
+                           const smarttube::Request& request,unsigned ceiling,bool onDemand){
+    if(info.live==onDemand || info.status!="OK" || !nativeGoogleMediaOrigin(info.sabr) || info.videoId.empty() ||
        request.clientNumber.empty() || request.clientVersion.empty())return;
     auto config=sabrConfigBytes(info.sabrConfig);
     if(config.empty())return;
     const smarttube::Stream* audio=nullptr;
     for(const auto& stream:info.streams){
         if(!stream.adaptive || stream.itag<=0 || stream.mime.rfind("audio/",0) || stream.autoDubbed)continue;
+        if(onDemand && !((stream.mime.rfind("audio/mp4",0)==0 && stream.mime.find("mp4a")!=stream.mime.npos) ||
+                         (stream.mime.rfind("audio/webm",0)==0 && stream.mime.find("opus")!=stream.mime.npos)))continue;
         auto isStandardAac=[](const smarttube::Stream& s){
             return s.itag==140 && s.mime.rfind("audio/mp4",0)==0 && s.mime.find("mp4a.40.2")!=std::string::npos;
         };
@@ -109,7 +128,7 @@ inline void considerLiveSabr(LiveAdaptiveVideo& best,const smarttube::PlayerInfo
            (stream.mime.find("vp09.00")==std::string::npos && stream.mime.find("\"vp9\"")==std::string::npos) ||
            stream.bt2020Pq || stream.fps<1 || stream.fps>60 || !smarttube::fitsUhd420(stream.width,stream.height))continue;
         const unsigned edge=unsigned(std::min(stream.width,stream.height));
-        if(edge<1080 || edge>ceiling || edge<best.quality())continue;
+        if(edge<(onDemand?144u:1080u) || edge>ceiling || edge<best.quality())continue;
         if(edge==best.quality() && (best.sabr.itag==0 || unsigned(stream.fps)<=best.fps))continue;
         SabrTrack track;
         track.config=config;track.videoId=info.videoId;track.client=unsigned(atoi(request.clientNumber.c_str()));
@@ -122,11 +141,19 @@ inline void considerLiveSabr(LiveAdaptiveVideo& best,const smarttube::PlayerInfo
               unsigned(std::clamp(stream.liveSegmentSeconds,0,30)),true,false,std::move(track)};
     }
 }
+inline void considerLiveSabr(LiveAdaptiveVideo& best,const smarttube::PlayerInfo& info,
+                             const smarttube::Request& request,unsigned ceiling){
+    chooseSabrPair(best,info,request,ceiling,false);
+}
+inline bool signedLivePair(const smarttube::PlayerInfo& info,const LiveAdaptiveVideo& track,
+                           const std::string& videoId,bool authenticated){
+    return authenticated && info.status=="OK" && info.live && info.videoId==videoId && info.hls.empty() &&
+        track.sabr.videoId==videoId && track.sabr.audioItag && track.sabr.itag && !track.url.empty();
+}
 inline void considerLiveRoutes(LiveAdaptiveVideo& best,LiveAdaptiveVideo& direct,
-                               const smarttube::PlayerInfo& info,const smarttube::Request& request,unsigned ceiling,LiveAdaptiveVideo* intermediate=nullptr){
-    considerLiveAdaptive(direct,info,request.userAgent,ceiling,intermediate);
-    if(direct.quality() && direct.quality()>=best.quality())best=direct;
-    considerLiveSabr(best,info,request,ceiling);
+                               const smarttube::PlayerInfo& info,const smarttube::Request& request,unsigned ceiling,LiveAdaptiveVideo* intermediate=nullptr,std::vector<LiveAdaptiveVideo>* tracks=nullptr){
+    considerLiveAdaptive(direct,info,request.userAgent,ceiling,intermediate,tracks);
+    best=direct;
 }
 // The HLS playlist is the clock. Use only explicit YouTube segment numbers from
 // its signed media URIs. EXT-X-MEDIA-SEQUENCE can use a different numbering base.

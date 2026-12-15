@@ -1,4 +1,5 @@
 #pragma once
+#include "../../src/shared/app_storage.h"
 #include "decoder_session.h"
 #include <stdio.h>
 #include <pthread.h>
@@ -67,7 +68,7 @@ struct PoolPass {
         log("local_pool_result slots=%u no_reuse=%d completed=%d cleaned=%d visible=%u coded=%u grid_exact=%u y_crc_exact=%u uv_crc_exact=%u network=0 audio=0 rendering=0",slots,noReuse,result.complete,result.cleaned,result.visible,result.coded,result.gridMatches,result.yMatches,result.uvMatches);
     }
 };
-inline bool runLocalPoolProbe(DecoderApi& api,Log log,uint64_t (*clockUs)(),const char* sourcePath="/data/pstube-react-native-v093-source.ivf",const char* referencePath="/data/pstube-react-pool-reference-v096.bin"){
+inline bool runLocalPoolProbe(DecoderApi& api,Log log,uint64_t (*clockUs)(),const char* sourcePath=PSTUBE_LOGS "/pstube-react-native-v093-source.ivf",const char* referencePath=PSTUBE_LOGS "/pstube-react-pool-reference-v096.bin"){
     PoolSource source(api);if(!source.open(sourcePath,referencePath,log))return false;unsigned complete=0,correct=0,failed=0;bool ok=true;
     for(unsigned mode=0;mode<3;++mode){PoolPass pass{api,source,log,clockUs,8,false};pass.endPacket=source.count;pass.resetAllKeys=mode==0;pass.pipelineDepth=mode==2?4:1;pass.queuedOutputs=mode!=0;pass.visibleQueueOnly=mode!=0;pass.unwrittenGuard=mode!=0;
         log("local_state_begin mode=%u name=%s start=%u end=%u reset_all_keys=%d dpb=%d progressive=%d whole_packets=%d pipeline=%u queued=%d",mode,mode==0?"immediate_one_reset_control":mode==1?"sentinel_visible_queue_one":"sentinel_visible_queue_four",pass.startPacket,pass.endPacket,pass.resetAllKeys,pass.dpbFrames,pass.progressiveOptimization,pass.wholePackets,pass.pipelineDepth,pass.queuedOutputs);

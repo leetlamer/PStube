@@ -28,5 +28,16 @@ inline bool canRefreshLiveSegment(CURLcode code,long status,size_t accepted,bool
            code==CURLE_COULDNT_CONNECT || code==CURLE_RECV_ERROR ||
            code==CURLE_GOT_NOTHING || code==CURLE_OPERATION_TIMEDOUT;
 }
+// Only a failure before the player service responds can consume the recovery attempt.
+inline bool retryLiveInventory(CURLcode code,long status,size_t received,long verify,bool cancelled){
+    if(cancelled || status!=0 || received)return false;
+    // libcurl may report a nonzero verification result when allocation fails before a response.
+    // A retry starts another fully verified request and never accepts data from the failed one.
+    if(code==CURLE_OUT_OF_MEMORY)return true;
+    if(verify!=0)return false;
+    return code==CURLE_SSL_CONNECT_ERROR || code==CURLE_COULDNT_RESOLVE_HOST ||
+        code==CURLE_COULDNT_CONNECT || code==CURLE_OPERATION_TIMEDOUT || code==CURLE_GOT_NOTHING ||
+        code==CURLE_RECV_ERROR || code==CURLE_SEND_ERROR;
+}
 inline bool nativeRetryMediaGet(bool get,bool media,size_t accepted,bool empty,CURLcode code,bool cancelled){return get && media && !accepted && empty && !cancelled && (code==CURLE_SSL_CONNECT_ERROR || code==CURLE_SSL_CACERT_BADFILE || code==CURLE_GOT_NOTHING);}
 }

@@ -12,7 +12,6 @@ class NativeCatalogJob {
         if(channelHome.size()!=24 || channelHome.compare(0,2,"UC")!=0 || cancel.load())return false;
         // The uploads playlist carries publication order across continuation pages.
         auto request=smarttube::featureRequest("browse","\"browseId\":"+smarttube::quoteJson("VLUU"+channelHome.substr(2)),origin.authorization);
-        request.userAgent=origin.userAgent;
         CatalogStream page(log,1000);
         std::string unused;
         bool ok=ytFetch(request,unused,log,&cancel,CatalogStream::WireLimit,CatalogStream::write,&page,8)
@@ -27,8 +26,9 @@ class NativeCatalogJob {
     }
     static void* entry(void* context){auto& self=*static_cast<NativeCatalogJob*>(context);self.log("native_catalog_stage stage=worker_entry stack_bytes=1048576");
         const char* queries[]={"4K 60fps nature documentary","4K music video","4K 60fps gaming gameplay"};
-        auto request=smarttube::searchRequest((self.query.empty()?queries[self.category]:self.query),"TVHTML5","7.20260901.15.00");request.clientNumber="7";if(self.query=="#shorts"){request=smarttube::searchRequest("#shorts","WEB","2.20260917.01.00");request.clientNumber="1";}
-        request.userAgent=smarttube::anonymousPlayerRequest("aqz-KE-bpKQ",0,"").userAgent;if(self.useCustom)request=self.custom;
+        auto request=self.useCustom?self.custom:smarttube::searchRequest(
+            self.query.empty()?queries[self.category]:self.query,
+            self.query=="#shorts"?smarttube::WebSafari:smarttube::Tv);
         self.log("native_catalog_stage stage=request_built request_bytes=%zu",request.body.size());
         std::string unused;
         bool ok=self.loadUploads(request);
@@ -40,22 +40,23 @@ class NativeCatalogJob {
             self.executed=request;self.continuation=parser.continuation;self.shelves=std::move(parser.shelves);self.videos=std::move(parser.videos);ok=complete;
         }
         if(self.videos.empty() && self.useCustom && self.custom.body.find("FEtopics_live")!=std::string::npos && !self.cancel.load()){
-            auto live=smarttube::searchRequest("live","TVHTML5","7.20260901.15.00");live.clientNumber="7";auto at=live.body.rfind('}');if(at!=std::string::npos)live.body.insert(at,",\"params\":\"EgJAAQ%3D%3D\"");CatalogStream fallback(self.log,96,true);unused.clear();ok=ytFetch(live,unused,self.log,&self.cancel,CatalogStream::WireLimit,CatalogStream::write,&fallback) && fallback.finish();self.videos=std::move(fallback.videos);self.shelves=std::move(fallback.shelves);self.log("native_live_catalog_fallback ok=%d count=%zu",ok,self.videos.size());}
+            auto live=smarttube::searchRequest("live",smarttube::Tv,"EgJAAQ%3D%3D");CatalogStream fallback(self.log,96,true);unused.clear();ok=ytFetch(live,unused,self.log,&self.cancel,CatalogStream::WireLimit,CatalogStream::write,&fallback) && fallback.finish();self.videos=std::move(fallback.videos);self.shelves=std::move(fallback.shelves);self.log("native_live_catalog_fallback ok=%d count=%zu",ok,self.videos.size());}
         if(self.videos.empty() && self.channelHome.compare(0,2,"UC")!=0)self.channelHome.clear();
         if(!self.channelHome.empty() && self.channelHome.compare(0,2,"UC")!=0 && !self.videos.empty() && !self.cancel.load()){
-            auto identity=smarttube::featureRequest("next","\"videoId\":"+smarttube::quoteJson(self.videos.front().id),request.authorization);identity.userAgent=request.userAgent;FeatureStream metadata;unused.clear();
+            auto identity=smarttube::featureRequest("next","\"videoId\":"+smarttube::quoteJson(self.videos.front().id),request.authorization);FeatureStream metadata;unused.clear();
             bool identified=ytFetch(identity,unused,self.log,&self.cancel,FeatureStream::WireLimit,FeatureStream::write,&metadata,6) && metadata.finish() && metadata.features.channelId.compare(0,2,"UC")==0;
             self.log("native_channel_identity subscription_feed=1 resolved=%d",identified);self.channelHome=identified?metadata.features.channelId:std::string();
             if(identified && self.loadUploads(request))ok=true;
         }
         if(!self.channelHome.empty() && !self.cancel.load()){
-            auto home=smarttube::featureRequest("browse","\"browseId\":"+smarttube::quoteJson(self.channelHome),request.authorization);home.userAgent=request.userAgent;
+            auto home=smarttube::featureRequest("browse","\"browseId\":"+smarttube::quoteJson(self.channelHome),request.authorization);
             CatalogStream live(self.log,200);unused.clear();bool loaded=ytFetch(home,unused,self.log,&self.cancel,CatalogStream::WireLimit,CatalogStream::write,&live,8) && live.finish();
             if(loaded){smarttube::prependCurrentLive(self.videos,live.videos);if(!self.videos.empty() && self.videos[0].badge=="LIVE")ok=true;}
             self.log("native_channel_live_home fetched=%d candidates=%zu first_live=%d",loaded,live.videos.size(),!self.videos.empty() && self.videos[0].badge=="LIVE");
             if((self.videos.empty() || self.videos[0].badge!="LIVE") && !self.cancel.load()){
                 // MediaServiceCore browse/v2 BrowseApiHelper.CHANNEL_LIVE.
-                auto streams=smarttube::featureRequest("browse","\"browseId\":"+smarttube::quoteJson(self.channelHome)+",\"params\":\"EgdzdHJlYW1z8gYECgJ6AA%3D%3D\"",request.authorization);streams.authorization.clear();streams.clientNumber="1";streams.clientVersion="2.20260917.01.00";streams.userAgent="Mozilla/5.0";streams.body=R"({"context":{"client":{"clientName":"WEB","clientVersion":"2.20260917.01.00","hl":"en","gl":"US"}},"browseId":)"+smarttube::quoteJson(self.channelHome)+R"(,"params":"EgdzdHJlYW1z8gYECgJ6AA%3D%3D"})";
+                auto streams=smarttube::serviceRequest("browse","\"browseId\":"+smarttube::quoteJson(self.channelHome)+
+                    ",\"params\":\"EgdzdHJlYW1z8gYECgJ6AA%3D%3D\"",{},smarttube::WebSafari);
                 CatalogStream current(self.log,200);unused.clear();bool fetched=ytFetch(streams,unused,self.log,&self.cancel,CatalogStream::WireLimit,CatalogStream::write,&current,8) && current.finish();
                 if(fetched){smarttube::prependCurrentLive(self.videos,current.videos);if(!self.videos.empty() && self.videos[0].badge=="LIVE")ok=true;}
                 self.log("native_channel_live_tab fetched=%d candidates=%zu first_live=%d",fetched,current.videos.size(),!self.videos.empty() && self.videos[0].badge=="LIVE");
