@@ -4,7 +4,7 @@ import hashlib, os, subprocess, tarfile
 APP=Path(__file__).resolve().parents[1]
 REF=APP.parent/'reference'
 JS=APP/'build/js-assets'
-BUILD=APP/'build/release-2.0.0'
+BUILD=APP/'build/release-2.1.0'
 FRAMEWORK=REF/'ps5-react-8ac27130f418f715f6ceeacd4ce028af397dab14'
 ENGINE=REF/'embedded-react-cf5dfe4fae966fe21a265acc3dd3b054d245f981/bridges/quickjs/js'
 packages={

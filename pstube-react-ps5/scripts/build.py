@@ -10,7 +10,7 @@ REV='08bcab5de76cb7507ecc0bc3e1d4bca9bea13788'
 REF=ROOT/('reference/EVO-PLAYER-PS5-'+REV); NATIVE=REF/'tools/native-app'
 HTTPS=HTTP=BUFFERED=MEDIA=PACED=PRESENT=SUSTAINED=True
 AUDIO=False
-BUILD=APP/'build/release-2.0.0'; OUT=BUILD/'module'; SDK=ROOT/'vendor/ps5-payload-sdk'
+BUILD=APP/'build/release-2.1.0'; OUT=BUILD/'module'; SDK=ROOT/'vendor/ps5-payload-sdk'
 LD=ROOT/'build/tools/ld.lld'
 commands=[]
 def run(args):
@@ -18,6 +18,7 @@ def run(args):
     subprocess.run(args,check=True,timeout=120)
 
 def main():
+    run([sys.executable,APP/'scripts/smarttube_profiles.py','--check'])
     bundle()
     for path in (OUT/'sce_module',OUT/'sce_sys',BUILD/'host'):path.mkdir(parents=True,exist_ok=True)
     assert (HERE/'third_party/sce_videodec2.h').read_bytes()==(REF/'projects/evoplayer/media/include/sce/sce_videodec2.h').read_bytes()
@@ -38,7 +39,7 @@ def main():
     with (BUILD/'native_ui_font.h').open('a') as header:
         symbols=(BASE/'assets/DejaVuSans.ttf').read_bytes()
         header.write('inline const unsigned char NativeSymbolFont[]={'+','.join(map(str,symbols))+'};\n')
-    flags=['-target','x86_64-sie-ps5','-isysroot',str(SDK),'-isystem',str(SDK/'target/include/c++/v1'),'-isystem',str(SDK/'target/include'),'-O2','-g','-fPIC','-fvisibility=hidden','-fvisibility-nodllstorageclass=default','-fno-stack-protector','-fno-plt','-ffunction-sections','-fdata-sections','-Wall','-Wextra','-Werror']
+    flags=['-ffile-prefix-map='+str(ROOT)+'=.', '-fdebug-compilation-dir=.', '-DPSTUBE_TITLE_STORAGE','-target','x86_64-sie-ps5','-isysroot',str(SDK),'-isystem',str(SDK/'target/include/c++/v1'),'-isystem',str(SDK/'target/include'),'-O2','-g','-fPIC','-fvisibility=hidden','-fvisibility-nodllstorageclass=default','-fno-stack-protector','-fno-plt','-ffunction-sections','-fdata-sections','-Wall','-Wextra','-Werror']
     for name,source in [('main',HERE/'payload_probe.cpp'),('app_crt',NATIVE/'app_crt.cpp')]:
         run(['/usr/bin/clang++',*flags,'-std=c++17','-fno-exceptions','-fno-rtti','-DPSTUBE_REGISTERED_TITLE',*(['-DPSTUBE_NATIVE_SUSTAINED'] if SUSTAINED else []),*(['-DPSTUBE_NATIVE_PRESENT'] if PRESENT else []),*(['-DPSTUBE_NATIVE_PACED'] if PACED else []),*(['-DPSTUBE_NATIVE_AUDIO'] if AUDIO else []),*(['-DPSTUBE_NATIVE_MEDIA','-I'+str(BASE/'build/codecs/install/include')] if MEDIA else []),*(['-DPSTUBE_NATIVE_BUFFERED'] if BUFFERED else []),*(['-DPSTUBE_NATIVE_HTTP','-I'+str(ROOT/'vendor/pacbrew-v0.40.2/user/homebrew/include')] if HTTP else []),*(['-DPSTUBE_NATIVE_HTTPS','-DPSTUBE_NATIVE_ALLOC_AUDIT','-DPSTUBE_NATIVE_POOL_PROBE','-DPSTUBE_NATIVE_BETA_UI','-DPSTUBE_PREPARED_TRUST','-I'+str(BUILD)] if HTTPS else []),'-c',source,'-o',BUILD/(name+'.o')])
     if HTTPS:
@@ -80,6 +81,6 @@ def main():
     (OUT/'sce_module/libc.prx').write_bytes(outputs[0]);shutil.copy2(APP/'sce_sys/icon0.png',OUT/'sce_sys/icon0.png')
     run([tool,'self','--inspect','--in',OUT/'eboot.bin'])
     hashes={str(p.relative_to(BUILD)):hashlib.sha256(p.read_bytes()).hexdigest() for p in (OUT/'eboot.bin',OUT/'sce_module/libc.prx',BUILD/'native-module.elf',BUILD/'main.o')}
-    (BUILD/'manifest.json').write_text(json.dumps({'reference_commit':REV,'stage':'PStube 2.0.0' if HTTPS else 'unverified repeated-frame timing test' if SUSTAINED else 'rebuilt picture probe; see matching console evidence','deployed':False,'title_registered':False,'title_metadata':'App-owned metadata generated from the existing registered title template' if HTTPS else 'omitted for isolated probe','sha256':hashes,'commands':commands},indent=2))
+    (BUILD/'manifest.json').write_text(json.dumps({'reference_commit':REV,'stage':'PStube 2.1.0' if HTTPS else 'unverified repeated-frame timing test' if SUSTAINED else 'rebuilt picture probe; see matching console evidence','deployed':False,'title_registered':False,'title_metadata':'App-owned metadata generated from the existing registered title template' if HTTPS else 'omitted for isolated probe','sha256':hashes,'commands':commands},indent=2))
     print('PASS: isolated native test built; container integrity valid. No upload or console execution performed by this script.')
 if __name__=='__main__':main()

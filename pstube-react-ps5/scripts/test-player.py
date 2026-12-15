@@ -4,7 +4,7 @@ import shutil,subprocess
 app=Path(__file__).resolve().parents[1]
 up=app.parent/'pstube-ps5/experimental/native-decoder'
 inc=app/'experimental/native-decoder'
-out=app/'build/release-2.0.0/host/regressions'
+out=app/'build/release-2.1.0/host/regressions'
 out.mkdir(parents=True,exist_ok=True)
 checks={'live_allocation_pool_test':[],'native_video_navigation_test':[],'video_rebuffer_test':[],
         'native_channel_directory_test':['core','json','tv_oauth'],'native_watch_history_test':['core','json','tv_oauth']}
@@ -73,6 +73,38 @@ print('PASS: rolling HLS windows, both VP9 renditions, six exact fragments and e
 
 exe=out/'thumbnail-worker'
 ffmpeg=Path(subprocess.check_output(['brew','--prefix','ffmpeg'],text=True).strip())
+vod=out/'vod-sabr'
+subprocess.run(['clang++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=undefined','-fno-sanitize-recover=all',
+    app/'tests/vod_sabr.cpp',app/'src/shared/core.cpp',app/'src/shared/json.cpp','-I'+str(ffmpeg/'include'),
+    '-lcurl','-o',vod],check=True)
+subprocess.run([vod],check=True)
+for kind,signal,codec in [('video','testsrc2=size=160x90:rate=10','libvpx-vp9'),('audio','sine=sample_rate=48000','aac')]:
+    fixture=out/('vod-'+kind)
+    fixture.mkdir(exist_ok=True)
+    subprocess.run([ffmpeg/'bin/ffmpeg','-v','error','-y','-f','lavfi','-i',signal,'-t','0.5','-c',codec,
+        '-f','dash','-seg_duration','2','-init_seg_name','init','-media_seg_name','seg-$Number$',
+        fixture/'manifest.mpd'],check=True)
+    init,segment=fixture/'init',fixture/'seg-1'
+    result=fixture/'assembled'
+    subprocess.run([vod,kind,init,segment,result],check=True)
+    data=result.read_bytes()
+    assert data==init.read_bytes()+segment.read_bytes()
+    decoded=subprocess.run([ffmpeg/'bin/ffmpeg','-v','error','-xerror','-i','pipe:0','-f','framemd5','-'],
+                           input=data,stdout=subprocess.PIPE,check=True)
+    assert any(line.startswith(b'0,') for line in decoded.stdout.splitlines())
+print('PASS: non-seekable demux and decode of segmented WebM VP9 and fragmented MP4 AAC')
+print('PASS: on-demand VP9 and AAC segment selection, seek origin, ordered reads, EOF, gaps, cancellation and service denials')
+audioFixtures=[]
+for fmt in ('mpegts','adts'):
+    fixture=out/('probe.'+fmt)
+    subprocess.run([ffmpeg/'bin/ffmpeg','-v','error','-y','-f','lavfi','-i','sine=frequency=440:duration=2',
+                    '-c:a','aac','-b:a','128k','-f',fmt,fixture],check=True)
+    audioFixtures.append(fixture)
+probe=out/'live-input-probe'
+subprocess.run(['clang++','-std=c++17','-fsanitize=undefined',app/'tests/live_input_probe.cpp',
+                '-I'+str(ffmpeg/'include'),'-L'+str(ffmpeg/'lib'),'-lavformat','-lavcodec','-lavutil','-o',probe],check=True)
+subprocess.run([probe,app/'fixtures/live-2160.mp4',*audioFixtures],check=True)
+print('PASS: first packet preserved for fragmented MP4, MPEG-TS and ADTS; unknown prefixes use automatic probing')
 subprocess.run(['clang++','-std=c++17','-fsanitize=undefined','-fno-sanitize-recover=all',
     app/'tests/thumbnail_worker.cpp','-I'+str(ffmpeg/'include'),'-L'+str(ffmpeg/'lib'),
     '-lavcodec','-lavutil','-lpthread','-o',exe],check=True)
