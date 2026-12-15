@@ -1,4 +1,5 @@
 #pragma once
+#include "shared/app_storage.h"
 #include "console_curl.h"
 #include "shared/json.h"
 #include <cstdio>
@@ -22,7 +23,7 @@ struct NetworkPreferences {
     }
     void apply() const {console_curl_set_network(&value);}
     bool load(const char* path) {
-        FILE* file=fopen(path,"rb");if(!file) {if(errno==ENOENT) return true;value.proxy_mode=-1;message="Network settings unreadable; networking blocked until reset";return false;}char bytes[8193];size_t n=fread(bytes,1,sizeof(bytes),file);bool ok=!ferror(file) && n<sizeof(bytes);fclose(file);
+        FILE* file=appStorage::readFile(path);if(!file) {if(errno==ENOENT) return true;value.proxy_mode=-1;message="Network settings unreadable; networking blocked until reset";return false;}char bytes[8193];size_t n=fread(bytes,1,sizeof(bytes),file);bool ok=!ferror(file) && n<sizeof(bytes);fclose(file);
         smarttube::Json json;std::string error;if(!ok || !smarttube::parseJson(std::string(bytes,n),json,error)) {value.proxy_mode=-1;message="Invalid network file; networking blocked until reset";return false;}
         for(const char* key:{"dns","proxy","port"}) if(!json.get(key) || json.get(key)->type!=smarttube::Json::Number) {value.proxy_mode=-1;message="Invalid network settings schema";return false;}
         revision=unsigned(json.integer("revision",0));value.dns_mode=json.integer("dns",0);value.proxy_mode=json.integer("proxy",0);value.proxy_port=json.integer("port",8080);
@@ -33,7 +34,7 @@ struct NetworkPreferences {
     bool save(const char* path) const {
         std::string error;if(!valid(error)) return false;
         std::string bytes="{\"revision\":2,\"dns\":"+std::to_string(value.dns_mode)+",\"proxy\":"+std::to_string(value.proxy_mode)+",\"port\":"+std::to_string(value.proxy_port)+",\"doh\":"+smarttube::quoteJson(value.doh_url)+",\"host\":"+smarttube::quoteJson(value.proxy_host)+",\"username\":"+smarttube::quoteJson(value.proxy_user)+",\"password\":"+smarttube::quoteJson(value.proxy_password)+"}";
-        std::string temporary=std::string(path)+".part";int fd=open(temporary.c_str(),O_WRONLY|O_CREAT|O_TRUNC,0600);if(fd<0) return false;bool ok=fchmod(fd,0600)==0;size_t at=0;
+        std::string temporary=std::string(path)+".part";int fd=appStorage::scratch(temporary.c_str());if(fd<0) return false;bool ok=fchmod(fd,0600)==0;size_t at=0;
         while(ok && at<bytes.size()) {auto n=write(fd,bytes.data()+at,bytes.size()-at);if(n<=0) ok=false;else at+=n;}
         if(close(fd)) ok=false;if(!ok || rename(temporary.c_str(),path)) {remove(temporary.c_str());return false;}return true;
     }

@@ -1,4 +1,5 @@
 #pragma once
+#include "shared/app_storage.h"
 #include "shared/oauth.h"
 #include "shared/tv_oauth.h"
 #include "shared/account_slots.h"
@@ -14,26 +15,35 @@ public:
     std::shared_ptr<smarttube::Image> avatar;Fetch fetch;
     bool avatarEnabled=true;
     explicit BetaAccount(Fetch request,bool decodeAvatar=true):fetch(std::move(request)),avatarEnabled(decodeAvatar) {
-        oauth.loadConfig("/data/pstube-ps5-oauth.json");slots.init("/data/pstube-react-ps5-account.json",oauth);slots.restore(oauth);
+        oauth.loadConfig(PSTUBE_SETTINGS "/pstube-ps5-oauth.json");slots.init(PSTUBE_SETTINGS "/pstube-react-ps5-account.json",oauth);slots.restore(oauth);
     }
     Document json(const smarttube::Request& request,smarttube::Json& out) {
         auto response=fetch(request,4*1024*1024);std::string error;
         if(!smarttube::parseJson(response.body,out,error) && response.error.empty()) response.error="Invalid server response";
         return response;
     }
-    bool refresh() {
-        uint64_t now=time(nullptr);if(oauth.accessToken.empty() || oauth.expiresAt<=now+60) {
+    bool refresh(bool force=false) {
+        uint64_t now=time(nullptr);if(force || oauth.accessToken.empty() || oauth.expiresAt<=now+60) {
             if(oauth.refreshToken.empty()) {oauth.status="Select login to link this console";return false;}
             smarttube::Json result;json(oauth.refreshRequest(),result);
-            if(!oauth.tokenResponse(result,now)) return false;slots.remember(oauth);
-        }return !oauth.accessToken.empty();
+            if(!oauth.tokenResponse(result,now)){
+                if(smarttube::oauthError(result)=="invalid_grant")oauth.status="Google rejected this saved login. Sign out of this PS5 and link it again.";
+                return false;
+            }
+            saveRefreshPending=true;
+        }
+        if(saveRefreshPending){
+            if(slots.remember(oauth))saveRefreshPending=false;
+            else oauth.status="Signed in for this session. Updated login could not be saved.";
+        }
+        return !oauth.accessToken.empty();
     }
     // Guest is an explicit selection. A failed refresh of a saved account
     // must not silently change the identity of a new playback request.
-    bool authorizePlayback(std::string& token) {
+    bool authorizePlayback(std::string& token,bool renew=false) {
         token.clear();
         if(!oauth.linked())return true;
-        if(!refresh())return false;
+        if(!refresh(renew))return false;
         token=oauth.accessToken;
         return true;
     }
@@ -64,20 +74,38 @@ public:
             std::string message=response.error.empty()?smarttube::oauthErrorMessage(result):response.error;oauth=previous;oauth.status=message;return false;
         }pendingPrevious=previous;pairing=true;profile={};avatar.reset();return true;
     }
-    void cancelPairing() {if(pairing) {oauth=pendingPrevious;pairing=false;profile={};avatar.reset();}}
+    void cancelPairing() {
+        if(!pairing)return;
+        oauth=std::move(pendingPrevious);pendingPrevious={};pairing=false;profile={};avatar.reset();
+    }
+    bool signOut() {
+        if(pairing)cancelPairing();
+        if(!oauth.linked())return true;
+        if(!slots.forget(oauth)){
+            oauth.status="Could not finish local sign-out. Try again.";
+            return false;
+        }
+        pendingPrevious={};saveRefreshPending=false;profile={};avatar.reset();
+        oauth.status="Signed out of this PS5. Select Sign in for a new code.";
+        return true;
+    }
     bool poll() {
         if(!pairing) return false;uint64_t now=time(nullptr);
         if(now>=oauth.deviceExpires) {cancelPairing();oauth.status="Sign-in code expired";return false;}
         if(now<oauth.nextPoll) return false;
         smarttube::Json result;auto response=json(oauth.pollRequest(),result);
         if(result.type!=smarttube::Json::Object) {oauth.nextPoll=now+oauth.interval;return false;}
-        if(oauth.tokenResponse(result,now)) {pairing=false;bool saved=slots.remember(oauth,true);loadProfile();if(!saved) oauth.status="Signed in for this session; token save failed";return true;}
+        if(oauth.tokenResponse(result,now)){
+            if(!slots.remember(oauth,true)){
+                cancelPairing();oauth.status="Could not save the new login. Try signing in again.";return false;
+            }
+            pairing=false;pendingPrevious={};saveRefreshPending=false;loadProfile();return true;
+        }
         if(oauth.deviceCode.empty()) {auto message=oauth.status;cancelPairing();oauth.status=message;}return false;
     }
     void loadProfile() {
         profile={};avatar.reset();if(!refresh()) return;
-        smarttube::Request request;request.url="https://www.youtube.com/youtubei/v1/account/accounts_list";request.authorization="Bearer "+oauth.accessToken;
-        request.userAgent=oauth.tvAgent.empty()?smarttube::tvUserAgent(0):oauth.tvAgent;request.body=R"({"context":{"client":{"clientName":"TVHTML5","clientVersion":"7.20260901.15.00","tvAppInfo":{"appQuality":"TV_APP_QUALITY_FULL_ANIMATION","zylonLeftNav":true},"webpSupport":false,"hl":"en","gl":"US"}}})";
+        auto request=smarttube::serviceRequest("account/accounts_list",{},"Bearer "+oauth.accessToken);
         smarttube::Json result;auto response=json(request,result);if(response.error.empty()) profile=smarttube::accountProfile(result);
         if(avatarEnabled && !profile.photo.empty()) {request.httpGet=true;request.authorization.clear();request.url=profile.photo;auto image=fetch(request,512*1024);auto decoded=smarttube::decodeThumbnail(image.body);if(decoded) {
             avatar=std::make_shared<smarttube::Image>();avatar->width=avatar->height=360;avatar->pixels.resize(360*360);
@@ -85,12 +113,12 @@ public:
         }}
     }
     smarttube::Request browse(const std::string& id,const std::string& continuation="",const std::string& params="",bool authorized=true) {
-        smarttube::Request request;request.url="https://www.youtube.com/youtubei/v1/browse";request.clientNumber="7";request.clientVersion="7.20260901.15.00";
-        request.userAgent=oauth.tvAgent.empty()?smarttube::tvUserAgent(0):oauth.tvAgent;
-        if(authorized && refresh()) request.authorization="Bearer "+oauth.accessToken;
-        request.body=R"({"context":{"client":{"clientName":"TVHTML5","clientVersion":"7.20260901.15.00","tvAppInfo":{"appQuality":"TV_APP_QUALITY_FULL_ANIMATION","zylonLeftNav":true},"webpSupport":false,"hl":"en","gl":"US"}},)"+(continuation.empty()?"\"browseId\":"+smarttube::quoteJson(id):"\"continuation\":"+smarttube::quoteJson(continuation))+(params.empty()?"":",\"params\":"+smarttube::quoteJson(params))+"}";return request;
+        auto fields=continuation.empty()?"\"browseId\":"+smarttube::quoteJson(id):
+                                         "\"continuation\":"+smarttube::quoteJson(continuation);
+        if(!params.empty())fields+=",\"params\":"+smarttube::quoteJson(params);
+        return smarttube::serviceRequest("browse",fields,authorized && refresh()?"Bearer "+oauth.accessToken:"");
     }
     bool pairing=false;
-private:smarttube::OAuth pendingPrevious;
+private:smarttube::OAuth pendingPrevious;bool saveRefreshPending=false;
 };
 }

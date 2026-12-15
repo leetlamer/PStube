@@ -86,13 +86,12 @@ inline std::vector<DiscussionLine> discussion(const Json& root,bool chat) {
     };visit(visit,root,0);return out;
 }
 inline Request featureRequest(const std::string& endpoint,const std::string& fields,const std::string& authorization="") {
-    Request request;request.url="https://www.youtube.com/youtubei/v1/"+endpoint;request.clientNumber="7";request.clientVersion="7.20260901.15.00";request.authorization=authorization;
-    request.body=R"({"context":{"client":{"clientName":"TVHTML5","clientVersion":"7.20260901.15.00","tvAppInfo":{"appQuality":"TV_APP_QUALITY_LIMITED_ANIMATION","zylonLeftNav":true},"webpSupport":false,"hl":"en","gl":"US"}},)"+fields+"}";return request;
+    return serviceRequest(endpoint,fields,authorization);
 }
 inline Request shortsRequest(const std::string& token="") {
-    Request request;request.clientNumber="1";request.clientVersion="2.20260917.01.00";
-    request.url="https://www.youtube.com/youtubei/v1/reel/"+std::string(token.empty()?"reel_item_watch":"reel_watch_sequence");
-    request.body=R"({"context":{"client":{"clientName":"WEB","clientVersion":"2.20260917.01.00","hl":"en","gl":"US"}},)"+(token.empty()?std::string(R"("disablePlayerResponse":true,"inputType":"REEL_WATCH_INPUT_TYPE_SEEDLESS","params":"CA8%3D")"):"\"sequenceParams\":"+quoteJson(token))+"}";return request;
+    return serviceRequest(token.empty()?"reel/reel_item_watch":"reel/reel_watch_sequence",
+        token.empty()?std::string(R"("disablePlayerResponse":true,"inputType":"REEL_WATCH_INPUT_TYPE_SEEDLESS","params":"CA8%3D")"):
+                      "\"sequenceParams\":"+quoteJson(token),{},WebSafari);
 }
 inline std::vector<Video> reelVideos(const Json& root) {
     std::vector<Video> out;std::set<std::string> seen;
