@@ -2,7 +2,7 @@
 
 # PStube 2.1.1 for PS5
 
-Watch YouTube on a homebrew-enabled PS5 or PS5 Pro. Browse from the couch, follow live broadcasts and pick up where you left off. PStube runs directly on your console.
+Watch Ad Free YouTube on a homebrew-enabled PS5 or PS5 Pro. Browse from the couch, follow live broadcasts and pick up where you left off. PStube runs directly on your console.
 
 **[Download for PS5](https://github.com/leetlamer/PStube/releases/download/v2.1.1/PStube-2.1.1-PS5.zip)** · [All downloads](https://github.com/leetlamer/PStube/releases/tag/v2.1.1) · [Install or upgrade](docs/NATIVE_INSTALL.md) · [Controls](docs/NATIVE_FEATURES.md#controller-shortcuts)
 
