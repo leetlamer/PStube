@@ -13,13 +13,17 @@ The `pstube-react-ps5/build/release-2.1.1/` folder in the source/relink archive 
 
 ## Optional PS5 PKG
 
+The [replacement PKG](https://github.com/leetlamer/PStube/releases/tag/v2.1.1) was packaged separately and tested on PS5. Verify it against the release’s `SHA256SUMS`. The original packaging script below produced a package that installed but failed to launch with `CE-100096-6`. It writes to the same output filename, so keep the tested download in a separate folder.
+
+### Original experimental packaging method
+
 After creating the ZIP, use .NET 10 and the [LibProsperoPkg source](https://github.com/drakmor/LibProsperoPKG) at commit `be79990357efa6c1a873ae7443dec6e640172914`. The build checks the SHA-256 of the GitHub main-branch ZIP for that revision. On macOS the build also uses Homebrew OpenSSL 3 for SHA3-256. The temporary build excludes the optional third-party runtime module, stores app files uncompressed and handles the trailing index entry when the number of blocks is a multiple of eight. No packaging tools are installed on the PS5.
 
 ```sh
 python3 pstube-react-ps5/scripts/package-pkg.py reference/archives/LibProsperoPKG-main.zip
 ```
 
-This builds the optional experimental homebrew package from the ZIP, validates the structure and checks the extracted app files. It accounts for the packaging library setting the two zero SDK and system version fields to its 2.00 baseline. Hardware testing is still needed.
+This builds the optional experimental homebrew package from the ZIP, validates the structure and checks the extracted app files. It accounts for the packaging library setting the two zero SDK and system version fields to its 2.00 baseline. The structural checks passed even though launch failed on PS5.
 
 ## Historical 1.2.0 build
 

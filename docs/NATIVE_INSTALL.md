@@ -12,7 +12,7 @@ Extract `PStube-2.1.1-PS5.zip` and copy the included `homebrew/PStube` folder in
 
 ### Optional PS5 homebrew PKG
 
-Use the ZIP or the PKG, one at a time. Both have the same title ID. The experimental PKG needs a compatible PS5 homebrew package installer and a writable `/data/homebrew/` directory. Installation and launch from the PKG have not been tested on hardware. Back up your settings before changing installation methods.
+Use the ZIP or the PKG, one at a time. Both have the same title ID. The [updated 2.1.1 PKG](https://github.com/leetlamer/PStube/releases/download/v2.1.1/PStube-2.1.1-PS5.pkg) installed and launched successfully on PS5. It needs a compatible PS5 homebrew package installer and a writable `/data/homebrew/` directory. If the original package gave you `CE-100096-6`, download the replacement and check it against `SHA256SUMS` on the release page. Back up your settings before changing installation methods.
 
 See the [app guide](../pstube-react-ps5/README.md) for local storage and older upgrades.
 
