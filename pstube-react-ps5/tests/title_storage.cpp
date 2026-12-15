@@ -15,9 +15,16 @@ int main(){
     assert(mkdtemp(path));
     auto before=fs::current_path();
     fs::current_path(path);
-    assert(!appStorage::prepare() && fs::is_empty("."));
+    fs::create_directory_symlink(".",PSTUBE_ROOT);
+    assert(!appStorage::prepare() && !fs::exists("settings"));
+    fs::remove(PSTUBE_ROOT);
     auto mask=umask(0077);
-    assert(mkdir(PSTUBE_ROOT,0700)==0);
+    // A fresh PKG install and an existing folder install share one location.
+    assert(appStorage::prepare());
+    struct stat root{};
+    assert(lstat(PSTUBE_ROOT,&root)==0 && (root.st_mode&07777)==0777);
+    assert(std::distance(fs::directory_iterator("."),fs::directory_iterator{})==1);
+    assert(chmod(PSTUBE_ROOT,0700)==0);
     assert(appStorage::prepare());
     assert(chmod(PSTUBE_CACHE,0700)==0 && appStorage::prepare());
     auto mode=[](const char* name){

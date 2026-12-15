@@ -38,7 +38,7 @@ static bool ytFetch(const smarttube::Request& req,std::string&,Log,std::atomic<b
     return true;
 }
 }
-#include "../experimental/native-decoder/smarttube_resolver.h"
+#include "../experimental/native-decoder/playback_source_cache.h"
 
 int main(int argc,char** argv){
     using namespace pstube_native;
@@ -132,4 +132,57 @@ int main(int argc,char** argv){
     assert(resolveYouTube(result,quiet,id) && requests.size()==2 && !result.liveUrl.empty());
     assert(requests[1].clientVersion.find("5.")==0 && requests[1].authorization=="Bearer fixture");
     puts("PASS: SmartTube player fixtures, segmented audio/video, signed live, isolated Guest/account/Guest transitions, client order and viewer checks");
+    // A delivery refusal must never reuse an old response, even after seeking
+    // or changing the quality ceiling. A new lookup uses the same viewer.
+    NativeAccessToken.clear();
+    resetTvPlaybackSession();
+    GuestPlayback={};
+    PlaybackSourceCache cache;
+    bool reused=false;
+    requests.clear();
+    replies={direct,direct};
+    assert(cache.acquire(result,quiet,id,1080,reused) && !reused);
+    assert(cache.acquire(result,quiet,id,2160,reused) && !reused);
+    assert(cache.acquire(result,quiet,id,2160,reused) && reused && requests.size()==2);
+    const auto original=result;
+    int64_t position=0;
+    const auto refresh=VideoDenial::CanRefresh;
+    assert(!cache.requestRefresh(VideoDenial::None,result,false,true,34034000,position));
+    assert(!cache.requestRefresh(VideoDenial::Forbidden,result,false,true,34034000,position));
+    assert(!cache.requestRefresh(refresh,result,true,true,34034000,position));
+    assert(!cache.requestRefresh(refresh,result,false,false,34034000,position));
+    assert(!cache.requestRefresh(refresh,result,false,true,-1,position));
+    result.liveUrl="live";
+    assert(!cache.requestRefresh(refresh,result,false,true,34034000,position));
+    result=original;
+    result.vodSegments.sabr.itag=248;
+    assert(!cache.requestRefresh(refresh,result,false,true,34034000,position));
+    result=original;
+    assert(position==0 && cache.ready[0] && cache.ready[2]);
+    assert(cache.requestRefresh(refresh,result,false,true,34034000,position));
+    assert(position==34034000 && !cache.ready[0] && !cache.ready[1] && !cache.ready[2]);
+    std::string updated=direct;
+    updated.insert(updated.find("/v\"")+2,"-fresh");
+    updated.insert(updated.find("/a\"")+2,"-fresh");
+    updated.insert(updated.find("[")+1,R"({"itag":271,"width":2560,"height":1440,"fps":30,"mimeType":"video/webm; codecs=\"vp9\"","url":"https://media.googlevideo.com/higher","contentLength":"23456"},)");
+    replies.push_back(updated);
+    assert(cache.acquire(result,quiet,id,2160,reused,"PL-test") && !reused);
+    assert(requests.size()==3 && requests.back().body.find("PL-test")!=std::string::npos);
+    assert(result.videoItag==248 && result.height==1080 && result.fileTracks.size()==2);
+    assert(result.videoUrl==original.videoUrl+"-fresh" && result.audioUrl==original.audioUrl+"-fresh");
+    assert(cache.acquire(result,quiet,id,2160,reused) && reused && requests.size()==3);
+    assert(!cache.requestRefresh(refresh,result,false,true,45000000,position) && position==34034000);
+    PlaybackSourceCache unchanged;
+    assert(unchanged.requestRefresh(refresh,original,false,true,34034000,position));
+    requests.clear();replies={direct};
+    assert(!unchanged.acquire(result,quiet,id,2160,reused) && !unchanged.ready[2]);
+    assert(NativePlaybackError.find("new video stream")!=std::string::npos);
+    PlaybackSourceCache refused;
+    NativeAccessToken="fixture";
+    assert(refused.requestRefresh(refresh,original,false,true,34034000,position));
+    requests.clear();replies={challenge};
+    assert(!refused.acquire(result,quiet,id,2160,reused,"PL-private"));
+    assert(requests.size()==1 && requests[0].authorization=="Bearer fixture");
+    assert(NativePlaybackError.find("human verification")!=std::string::npos && !refused.ready[2]);
+    puts("PASS: single direct stream refresh at 34.034 s, discarded stale URLs, held quality, stop and denial handling");
 }
