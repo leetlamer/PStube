@@ -1,11 +1,20 @@
-# Installing PStube 2.1.0
+# Installing PStube 2.1.1
 
-Close PStube and download [PStube-2.1.0-PS5.zip](https://github.com/leetlamer/PStube/releases/download/v2.1.0/PStube-2.1.0-PS5.zip). Extract the included `homebrew/PPSA99922` folder into `/data/homebrew/`, merging with the existing title. Launch **PStube v.2.1.0** with a compatible native PS5 homebrew loader.
+[Download the release](https://github.com/leetlamer/PStube/releases/tag/v2.1.1).
 
-This release stores settings, cached images and metadata inside `/data/homebrew/PPSA99922/`. If you are upgrading from 2.0.0, you may need to sign in again. See the [app guide](../pstube-react-ps5/README.md) for settings migration. To remove the old cache, close PStube first. Version 2.0.0 used `/data/pstube-react-native-icons` and `/data/pstube-react-metadata`. Leave the new app folder and its settings in place.
+**Upgrading from 2.1.0?** The new PS5 title ID is `PTUB50001`. Your PS5 may show a new tile. Close PStube and check the title name in `/data/homebrew/PPSA99922/sce_sys/param.json` before moving anything. [Snes9x PS5](https://github.com/MisterTemaki/snes9xPS5) also uses that old folder. Leave it alone if it belongs to Snes9x or you are unsure.
 
-- Fixed an issue that caused PStube to repeatedly ask you to verify your login.
-- Moved the cache and metadata inside the PStube app folder. If you have trouble deleting the old `pstube-react-native-icons` and `pstube-react-metadata` folders from your homebrew setup, launch `PS5Upload.elf` from Payload Manager to run PS5Upload Minion. Set permissions on **only those two old folders** to `777`, then delete them. Sorry about that!
+If the old folder belongs to PStube, back up its `settings/` folder. For a ZIP upgrade, rename the old PStube folder to `PStube` before merging the new files. If both folders already exist, back up both and keep the settings you want. For a PKG upgrade, copy just your PStube settings into `/data/homebrew/PStube/settings/` and keep the old PStube app backup outside the folders your loader scans.
+
+### ZIP installation
+
+Extract `PStube-2.1.1-PS5.zip` and copy the included `homebrew/PStube` folder into `/data/homebrew/`. Merge with the existing folder and replace the app files. Check that the executable is at `/data/homebrew/PStube/eboot.bin`. Open **PStube v.2.1.1** with a compatible native PS5 homebrew loader. Keep the folder name exactly as shown.
+
+### Optional PS5 homebrew PKG
+
+Use the ZIP or the PKG, one at a time. Both have the same title ID. The experimental PKG needs a compatible PS5 homebrew package installer and a writable `/data/homebrew/` directory. Installation and launch from the PKG have not been tested on hardware. Back up your settings before changing installation methods.
+
+See the [app guide](../pstube-react-ps5/README.md) for local storage and older upgrades.
 
 ## Archived instructions for the 1.x app
 

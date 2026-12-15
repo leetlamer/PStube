@@ -1,15 +1,25 @@
-# Building PStube 2.1.0
+# Building PStube 2.1.1
 
-The 2.1.0 app lives in `pstube-react-ps5/`. Build on macOS with the native toolchain described below. Use the 2.1.0 source/relink archive for additional pinned dependencies and link inputs. Extract the PS5 React and Embedded React ZIPs and QuickJS tarball under `reference/`. Keep the original archives in `reference/archives/`. The source/relink archive includes the four MediaServiceCore files used to build the client profiles. For a Git checkout or to run the tests with upstream fixtures, extract [MediaServiceCore db543d4](https://github.com/yuliskov/MediaServiceCore/archive/db543d4d5d639cbf3084e3870b0dac6e4e2524a1.zip) into `reference/MediaServiceCore-db543d4d5d639cbf3084e3870b0dac6e4e2524a1/`. Dependencies and checksums are listed in `pstube-react-ps5/dependencies.json`.
+The 2.1.1 app lives in `pstube-react-ps5/`. Build on macOS with the native toolchain described below. Use the 2.1.1 source/relink archive for additional pinned dependencies and link inputs. Extract the PS5 React and Embedded React ZIPs and QuickJS tarball under `reference/`. Keep the original archives in `reference/archives/`. The source/relink archive includes the four MediaServiceCore files used to build the client profiles. For a Git checkout or to run the tests with upstream fixtures, extract [MediaServiceCore db543d4](https://github.com/yuliskov/MediaServiceCore/archive/db543d4d5d639cbf3084e3870b0dac6e4e2524a1.zip) into `reference/MediaServiceCore-db543d4d5d639cbf3084e3870b0dac6e4e2524a1/`. Dependencies and checksums are listed in `pstube-react-ps5/dependencies.json`.
 
 ```sh
 python3 pstube-react-ps5/scripts/build.py
 python3 pstube-react-ps5/scripts/package.py
 ```
 
-The installable file is `pstube-react-ps5/dist/PStube-2.1.0-PS5.zip`.
+The installable file is `pstube-react-ps5/dist/PStube-2.1.1-PS5.zip`.
 
-The `pstube-react-ps5/build/release-2.1.0/` folder in the source/relink archive includes the matching object files and link manifest. Replace `$WORKSPACE` in manifest paths with the extracted workspace. Use the SDK and linker layout below. Run `sh pstube-react-ps5/scripts/test-smarttube.sh` to check the generated profiles, storage and resolver.
+The `pstube-react-ps5/build/release-2.1.1/` folder in the source/relink archive includes the matching object files and link manifest. Replace `$WORKSPACE` in manifest paths with the extracted workspace. Use the SDK and linker layout below. Run `sh pstube-react-ps5/scripts/test-smarttube.sh` to check the generated profiles, storage and resolver.
+
+## Optional PS5 PKG
+
+After creating the ZIP, use .NET 10 and the [LibProsperoPkg source](https://github.com/drakmor/LibProsperoPKG) at commit `be79990357efa6c1a873ae7443dec6e640172914`. The build checks the SHA-256 of the GitHub main-branch ZIP for that revision. On macOS the build also uses Homebrew OpenSSL 3 for SHA3-256. The temporary build excludes the optional third-party runtime module, stores app files uncompressed and handles the trailing index entry when the number of blocks is a multiple of eight. No packaging tools are installed on the PS5.
+
+```sh
+python3 pstube-react-ps5/scripts/package-pkg.py reference/archives/LibProsperoPKG-main.zip
+```
+
+This builds the optional experimental homebrew package from the ZIP, validates the structure and checks the extracted app files. It accounts for the packaging library setting the two zero SDK and system version fields to its 2.00 baseline. Hardware testing is still needed.
 
 ## Historical 1.2.0 build
 

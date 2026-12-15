@@ -1,22 +1,45 @@
-# PStube 2.1.0 features
+# PStube 2.1.1 features
 
-- Fixed an issue that caused PStube to repeatedly ask you to verify your login.
-- Moved the cache and metadata inside the PStube app folder. If you have trouble deleting the old `pstube-react-native-icons` and `pstube-react-metadata` folders from your homebrew setup, launch `PS5Upload.elf` from Payload Manager to run PS5Upload Minion. Set permissions on **only those two old folders** to `777`, then delete them. Sorry about that!
+## Find something to watch
 
-## Browsing and playback
+- Browse Home, Music, Gaming, News, Live and Shorts. Hold Up or Down to move quickly through the side menu.
+- Search with the on-screen keyboard. Guest and each saved account have separate recent searches.
+- See video length, live badges and how much you’ve already watched. Pictures and details load as you browse.
+- Open a subscribed channel to see its latest uploads, with active live broadcasts at the top.
 
-- **A new way to browse.** Home, Gaming, Music, News and Live show named rows. As you move down, the selected row stays near the center with a glimpse of the rows above and below. Shorts use tall, phone-shaped cards, including in Home. Hold Up or Down to move faster through the side menu.
-- **A TV keyboard with saved search history.** Open Search to see recent terms beneath the search box. The keyboard rises from the bottom and includes uppercase letters, symbols and a centered spacebar. Each account and Guest keep their own last 32 searches on this PS5.
-- **Better live video support.** PStube can play 1440p and 4K VP9 live streams when YouTube offers a compatible source. It starts with the best available track within your quality setting, checks eligible broadcasts again for a higher quality, and returns to the working track if an upgrade fails. Signed-in playback first checks the TV clients and can use a separate public media request for compatible streams. Quality varies by broadcast and some streams still require verification.
-- **A clock and date in the menu.** Open the side menu to see a large clock with the date underneath. Both slide away when you return to the videos.
-- **Thumbnails and details load in the background.** PStube reuses cached details and loads ratings separately, so waiting for ratings on one video doesn’t hold up the next card. Cards show available channel details, duration or live status, and watch progress.
-- **Newest channel uploads first.** Highlight a subscribed channel to see its videos. An active broadcast stays pinned at the top, followed by uploads in newest-first order when the channel’s uploads feed is available. The playback controls also show the channel picture when available.
-- **Simpler settings and better first-install defaults.** Settings groups Playback, SponsorBlock, DeArrow, Accounts and Network. SponsorBlock skips marked sponsor segments by default. DeArrow shows community titles and thumbnails where available.
+## Keep your place
 
-### Playback and accounts
+- Watch as a guest or sign in with a phone and a pairing code. Switch between saved accounts on the same PS5.
+- Open your subscriptions, playlists, liked videos and YouTube watch history. Signed-in viewing can update your YouTube history.
+- Save favorites on the console, revisit local history and resume unfinished videos.
+- Like or dislike a video, subscribe to a channel, or add a video to a playlist you can edit.
 
-Regular videos retain native VP9 playback at up to 4K and 60 fps, plus HDR10 on compatible content and displays. Four buffer settings, seek previews, chapter marks, captions, previous/next controls and account history carry over from the native player. Open Technical stats to see the actual source resolution.
+## Control playback
 
+- Watch ad-free on the PS5 without a companion computer. Use a DualSense controller or a compatible TV remote.
+- Choose a maximum quality of 1080p, 1440p or 4K. Compatible videos support up to 60 frames per second and HDR10 on supported displays. Compatible live broadcasts can also reach 4K.
+- Pause, resume, restart, or move to the previous or next video. Choose whether to play the next video, repeat the current one or stop at the end.
+- Tap Left or Right for 10-second steps. Hold L2 or R2 for bigger jumps. See preview pictures and chapter marks when available. Each adjustment restarts a three-second countdown. Press Cross to jump now or Circle to cancel.
+- Turn on available captions, read comments, open the channel or check the video description. Open Stats to see the actual resolution and frame rate.
+- Check the timeline to see how far ahead the app has loaded. Choose one of four buffer sizes and optionally correct frame timing when a video reports an unusual frame rate.
+
+## Make it yours
+
+- **SponsorBlock** can skip sponsor messages, intros and outros marked by other viewers. Choose which sections to skip, how long they have to be and whether to show a notice.
+- **DeArrow** lets you choose community-written titles and alternative thumbnails independently.
+- **Community ratings** can show estimated dislike counts through Return YouTube Dislike.
+- **Network settings** let you choose encrypted DNS or a proxy just for PStube.
+- **Local storage** keeps settings, cached images, video details and logs together in the PStube folder.
+
+Available streams, account actions, captions, comments and previews depend on what YouTube supplies. Some videos may still require verification.
+
+## Controller shortcuts
+
+| Where | What to press |
+| --- | --- |
+| Browsing | D-pad to move, Cross to play, Square to toggle a favorite, Triangle to search |
+| Watching | Cross to pause or resume, Triangle for quality, Circle to close |
+| Choosing a time | Left or Right for ten seconds, L2 or R2 for bigger jumps, Cross to confirm, Circle to cancel |
 
 ## Historical 1.x feature matrix
 
