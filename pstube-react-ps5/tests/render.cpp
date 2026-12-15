@@ -1,4 +1,5 @@
 #include "../native/react_surface.h"
+#include "../experimental/native-decoder/native_video_navigation.h"
 #include "../experimental/native-decoder/native_jpeg.h"
 #include <cassert>
 #include <chrono>
@@ -74,6 +75,16 @@ int main(int argc,char** argv){
         assert(appendStreamPage(items,shelves,page,{},1,"continue")==1);
         assert(items[3].id=="F" && shelves[2].first+shelves[2].count==items.size());
     }
+    {
+        Canvas photo;
+        uint32_t output[16]{};
+        photo.surface({output,4,4,4});
+        Image source;source.width=2;source.height=2;
+        source.pixels={0xff000000,0xffffffff,0xff000000,0xffffffff};
+        photo.roundImageTop(source,{0,0,4,4},0,0xff000000);
+        assert(output[0]==0xff000000 && output[1]==0xff404040 &&
+               output[2]==0xffbfbfbf && output[3]==0xffffffff);
+    }
     Canvas c;assert(c.loadFont("pstube-ps5/assets/NotoSans-Regular.ttf"));assert(c.loadIcons());
     std::vector<uint32_t> pixels(1920*1080);c.surface({pixels.data(),1920,1080,1920});BrowseView v;
     v.menuItems={Home,Search,Music,Gaming,Live,News,Shorts,Favorites,LocalHistory,Settings,Quit};
@@ -103,10 +114,17 @@ int main(int argc,char** argv){
     for(size_t i=20;i<40;i++)v.thumbnails[v.videos[i].id]=art[i%art.size()];
     v.shelves[1].portrait=false;v.shelves[1].title="Music for you";
     v.selected=0;v.verticalOffset=0;
+    assert(pstube_native::posterSecondsRemaining(0)==5);
+    assert(pstube_native::posterSecondsRemaining(4999999)==1);
+    assert(pstube_native::posterSecondsRemaining(5000000)==0);
+    assert(pstube_native::posterSecondsRemaining(UINT64_MAX)==0);
     Video checked;checked.id="SBQGWYx51UA";checked.title="Live broadcast";
-    drawPlaybackCheck(c,checked,"Sign in to confirm you’re not a bot","The page needs to be reloaded.",true);
-    assert(pixels[310*1920+1380]==0xffffffff && pixels[(310+4*8)*1920+1380+4*8]==0xff000000);
+    drawPlaybackCheck(c,checked,"Sign in to confirm you’re not a bot","The page needs to be reloaded.",true,ViewerCheck::Human,false,false,0,true,"Watch page sent to the PS5 browser.");
+    assert(pixels[310*1920+1380]==0xff0b1017 && pixels[(310+4*8)*1920+1380+4*8]==0xff0b1017);
     write("-playback-check.ppm");
+    drawPlaybackCheck(c,checked,"Sign in to confirm your age","The page needs to be reloaded.",true,ViewerCheck::Age,false,true,5);
+    assert(pixels[310*1920+1380]==0xff0b1017 && pixels[(310+4*8)*1920+1380+4*8]==0xff0b1017);
+    write("-age-check.ppm");
     v.contentHidden=true;v.heading="Settings";v.menu=Settings;assert(pstube_react::browse(c,v,-1,0,{}));write("-settings.ppm");
     v.contentHidden=false;v.heading="Home";v.menu=Home;v.sidebar=true;v.sidebarExpansion=1;assert(pstube_react::browse(c,v,-1,0,{}));write("-rail.ppm");
     v.shelves.clear();v.shelfOffsets.clear();v.shorts=true;v.heading="Shorts";v.sidebar=false;v.sidebarExpansion=0;assert(pstube_react::browse(c,v,-1,0,{}));assert(pstube_react::browse(c,v,-1,0,{}));

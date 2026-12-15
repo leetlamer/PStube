@@ -15,7 +15,7 @@ CURL* audioConnection=nullptr;
 bool ytFetch(const smarttube::Request& request,std::string& body,Log,std::atomic<bool>* cancelled,
              size_t limit,std::nullptr_t,std::nullptr_t,long timeout,std::nullptr_t,CURL* connection,bool playlist){
     assert(request.revalidatePlaylist);
-    assert(request.url=="https://example.test/live/master" && request.httpGet && request.authorization.empty());
+    assert((request.url=="https://example.test/live/master" || request.url=="https://example.test/new/master") && request.httpGet && request.authorization.empty());
     assert(limit==512*1024 && timeout==2 && playlist && (connection==expectedConnection || connection==audioConnection));
     ++fetches;
     assert(!cancelled->load());
@@ -29,16 +29,19 @@ using namespace pstube_native;
 std::atomic<unsigned> loads{0};
 std::atomic<bool> releaseInventory{false};
 bool inventoryMatches=true;
+bool transientFailure=false;
+CURL* expectedPlayerConnection=nullptr;
 unsigned offeredHeight=1440;
 unsigned inventoriesTaken=0;
 void traceInventory(const char* message,...){
     if(std::strstr(message,"native_live_track_recheck current="))++inventoriesTaken;
 }
-LiveTrackInventory mockInventory(const smarttube::Request& request,const std::string& id,unsigned ceiling,Log,std::atomic<bool>& cancelled){
+LiveTrackInventory mockInventory(const smarttube::Request& request,const std::string& id,unsigned ceiling,Log,std::atomic<bool>& cancelled,CURL* playerConnection){
+    assert(playerConnection==expectedPlayerConnection);
     assert(request.url=="https://example.test/player" && id=="broadcast" && (ceiling==1440 || ceiling==2160));
     ++loads;
     while(!releaseInventory.load() && !cancelled.load())std::this_thread::yield();
-    return {{"https://example.test/track","host",offeredHeight==2160?3840u:2560u,offeredHeight,60,2,true},inventoryMatches};
+    return {{"https://example.test/track","host",offeredHeight==2160?3840u:2560u,offeredHeight,60,2,true},inventoryMatches,transientFailure};
 }
 void testInventory(){
     assert(nativeWorkerAttributes.prepare());
@@ -111,6 +114,35 @@ void testInventory(){
         assert(!check.poll(1440,60,true,2160,90000000));
         assert(loads==before+5);
     }
+    assert(retryLiveInventory(CURLE_SSL_CONNECT_ERROR,0,0,0,false));
+    assert(!retryLiveInventory(CURLE_SSL_CONNECT_ERROR,0,0,20,false));
+    assert(!retryLiveInventory(CURLE_PEER_FAILED_VERIFICATION,0,0,0,false));
+    assert(!retryLiveInventory(CURLE_SSL_CONNECT_ERROR,403,0,0,false));
+    assert(!retryLiveInventory(CURLE_SSL_CONNECT_ERROR,0,1,0,false));
+    assert(!retryLiveInventory(CURLE_SSL_CONNECT_ERROR,0,0,0,true));
+    assert(retryLiveInventory(CURLE_OUT_OF_MEMORY,0,0,1,false));
+    assert(!retryLiveInventory(CURLE_OUT_OF_MEMORY,403,0,1,false));
+    assert(!retryLiveInventory(CURLE_OUT_OF_MEMORY,0,1,1,false));
+    assert(!retryLiveInventory(CURLE_OUT_OF_MEMORY,0,0,1,true));
+    assert(!retryLiveInventory(CURLE_PEER_FAILED_VERIFICATION,0,0,1,false));
+    std::shared_ptr<CURL> retained(curl_easy_init(),curl_easy_cleanup);
+    expectedPlayerConnection=retained.get();assert(expectedPlayerConnection);
+    for(bool recover:{true,false}){
+        unsigned initial=loads,observed=inventoriesTaken;
+        inventoryMatches=false;
+        transientFailure=true;
+        LiveTrackRecheck check(req,"broadcast",mockInventory,traceInventory,retained);
+        check.poll(1080,60,false,2160,3000000);
+        until([&]{assert(!check.poll(1080,60,false,2160,4000000));return inventoriesTaken==observed+1;});
+        assert(!check.poll(1080,60,false,2160,8999999) && loads==initial+1);
+        inventoryMatches=recover;
+        transientFailure=!recover;
+        bool upgraded=false;
+        until([&]{upgraded=check.poll(1080,60,false,2160,9000000);return inventoriesTaken==observed+2;});
+        assert(upgraded==recover && loads==initial+2);
+        assert(!check.poll(1080,60,false,2160,90000000) && loads==initial+2);
+    }
+    expectedPlayerConnection=nullptr;
 }
 }
 int main(){
@@ -216,6 +248,20 @@ int main(){
         now+=int64_t(delay)*1000000;
         retry.schedule(req,quiet,now-1);assert(!retry.pending);
     }
+    LiveMasterRefresh listed;
+    listed.prioritizeListedQuality(2160,1080,1440);
+    std::string offer;
+    auto refreshAt=[&](int64_t seconds,const std::string& playlist){
+        response=playlist;
+        listed.schedule(req,quiet,seconds*1000000);
+        assert(listed.pending);
+        listed.fetchWhileIdle(expectedConnection,cancelled,3200);
+        return listed.takeUpgrade(playing,1440,offer,seconds*1000000);
+    };
+    assert(!refreshAt(2,hd) && listed.nextCheckUs==32000000);
+    assert(!refreshAt(32,hd) && listed.nextCheckUs==62000000);
+    assert(!refreshAt(62,"<html>Unavailable</html>") && listed.nextCheckUs==67000000);
+    assert(refreshAt(67,ladder) && offer==ladder);
     smarttube::LiveHlsVariant numbered=playing;
     numbered.width=2560;numbered.height=1440;numbered.vp9=true;
     for(const auto& master:{hd,ladder}){
@@ -226,6 +272,45 @@ int main(){
         std::string upgrade;
         assert(job.takeUpgrade(numbered,2160,upgrade,14000000)==(master==ladder));
     }
+    for(bool improves:{true,false}){
+        LiveMasterRefresh refresh;
+        std::string replacement="https://example.test/new/master",result;
+        refresh.schedule(req,quiet,12000000);
+        refresh.scheduleReplacement(req,replacement,quiet,12000001);
+        assert(!replacement.empty() && refresh.request.url==req.url);
+        response=hd;
+        refresh.fetchWhileIdle(expectedConnection,cancelled,3200);
+        assert(!refresh.takeUpgrade(playing,2160,result,13000000));
+        refresh.scheduleReplacement(req,replacement,quiet,13000001);
+        assert(replacement.empty() && refresh.request.url=="https://example.test/new/master");
+        response=improves?uhd:hd;
+        refresh.fetchWhileIdle(expectedConnection,cancelled,3200);
+        assert(refresh.takeUpgrade(playing,2160,result,14000000)==improves);
+        if(improves){
+            smarttube::LiveHlsVariant next;
+            assert(smarttube::selectLiveHls(result,refresh.request.url,2160,60,next,error,nullptr,"original",true));
+            assert(next.url=="https://example.test/new/uhd.m3u8");
+        }else{
+            refresh.schedule(req,quiet,200000000);
+            assert(refresh.pending && refresh.request.url==req.url);
+        }
+    }
+    LiveMasterRefresh plateau;
+    plateau.prioritizeListedQuality(1440,1080,2160);
+    for(int i=0;i<2;++i){
+        auto at=int64_t(i+1)*1000000;
+        std::string replacement="https://example.test/new/master",out;
+        plateau.scheduleReplacement(req,replacement,quiet,at);
+        response=hd;
+        plateau.fetchWhileIdle(expectedConnection,cancelled,3200);
+        assert(!plateau.takeUpgrade(playing,2160,out,at));
+        assert(plateau.nextCheckUs==at+(i?60000000:30000000));
+    }
+    std::string fresh="https://example.test/new/master",result;
+    plateau.scheduleReplacement(req,fresh,quiet,3000000);
+    response=uhd;
+    plateau.fetchWhileIdle(expectedConnection,cancelled,3200);
+    assert(plateau.takeUpgrade(playing,2160,result,3000000) && result==uhd);
     curl_easy_cleanup(audioConnection);
     curl_easy_cleanup(expectedConnection);
 }

@@ -10,6 +10,20 @@ int main(){
     PlayerResponseStream parser;
     for(char c:player)assert(parser.append(&c,1)==1);
     assert(parser.finish() && smarttube::playerInfo(parser.root).dash==origin);
+    // A combined rendition must not be selected as a separate adaptive video track.
+    const std::string card=R"({"itag":308,"mimeType":"video/webm; codecs=\"vp9\"","width":2560,"height":1440,"fps":60,"targetDurationSec":2,"url":"https://r1.googlevideo.com/videoplayback?live=1"})";
+    const std::string mixed=R"({"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"broadcast","isLive":true},"streamingData":{"formats":[)"+card+"],\"adaptiveFormats\":["+card+"]}}";
+    PlayerResponseStream mixedParser;
+    for(char c:mixed)assert(mixedParser.append(&c,1)==1);
+    assert(mixedParser.finish());
+    auto tracks=smarttube::playerInfo(mixedParser.root);
+    assert(tracks.streams.size()==2 && !tracks.streams[0].adaptive && tracks.streams[1].adaptive);
+    LiveAdaptiveVideo chosen;
+    considerLiveAdaptive(chosen,tracks,"agent",1440);
+    assert(chosen.quality()==1440 && chosen.vp9 && chosen.fps==60);
+    tracks.streams.pop_back();chosen={};
+    considerLiveAdaptive(chosen,tracks,"agent",1440);
+    assert(chosen.url.empty());
     const std::string prefix=R"(<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="dynamic"><Period><AdaptationSet mimeType="video/webm" codecs="vp09.00.51.08" frameRate="60000/1001"><BaseURL>https://r1.googlevideo.com/videoplayback/</BaseURL><SegmentTemplate media="itag/$RepresentationID$/sq/$Number$" initialization="init/$RepresentationID$?a=1&amp;b=2" duration="5000" timescale="1000"/>)";
     const std::string reps=R"(<Representation id="315" width="3840" height="2160"/><Representation id="308" width="2560" height="1440"/>)";
     const std::string end="</AdaptationSet></Period></MPD>";
@@ -61,5 +75,11 @@ int main(){
     info.status="LOGIN_REQUIRED";
     assert(!refreshDirectLiveVideo(info,"broadcast","agent",2160,refreshed,fetch));
     assert(requests==1 && refreshed.url.empty());
+    info.status="OK";
+    info.streams.front().fps=30;
+    assert(refreshDirectLiveVideo(info,"broadcast","agent",1440,refreshed,fetch));
+    assert(requests==2 && refreshed.formatId==308 && refreshed.quality()==1440 && refreshed.fps==60);
+    assert(preferLiveVideo(refreshed,1440,30,true,1440));
+    assert(!preferLiveVideo(refreshed,1440,60,true,1440));
     puts("PASS: player DASH manifest retention, inherited 1440p/2160p formats, signed sequence URLs, initialization, and rejected manifests");
 }

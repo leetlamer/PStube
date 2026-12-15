@@ -5,8 +5,15 @@
 #include "../experimental/native-decoder/live_chroma.h"
 #include "../experimental/native-decoder/nv12_preview.h"
 #include "../experimental/native-decoder/live_recovery.h"
+#include "../experimental/native-decoder/native_transport_layout.h"
 int main(){
     using namespace pstube_native;
+    unsigned button=1;
+    assert(nativeTransportVertical(8,-1,true,button)==3);
+    assert(nativeTransportVertical(3,-1,true,button)==NativeTimelineFocus);
+    assert(nativeTransportVertical(NativeTimelineFocus,-1,true,button)==NativeTimelineFocus);
+    assert(nativeTransportVertical(NativeTimelineFocus,1,true,button)==3);
+    assert(nativeTransportVertical(3,-1,false,button)==3);
     using Retry = LiveSegmentRetry;
     for(auto code:{CURLE_SSL_CONNECT_ERROR,CURLE_OUT_OF_MEMORY}){
         assert(canRefreshLiveSegment(code,0,0,false));
@@ -56,7 +63,7 @@ int main(){
     smarttube::LiveHlsVariant best;std::string error;
     assert(smarttube::selectLiveHls(master,origin+"/master.m3u8",2160,60,best,error,nullptr,"original",true));
     assert(best.height==2160 && best.vp9 && best.audioUrl==origin+"/audio.m3u8");
-    assert(smarttube::selectLiveHls(master,origin+"/master.m3u8",1080,60,best,error,nullptr,"original",true));
+    assert(smarttube::selectLiveHls(master,origin+"/master.m3u8",livePlaylistLimit(2160),60,best,error,nullptr,"original",true));
     assert(best.height==1080);
 
     const std::string first="#EXTM3U\n";
@@ -99,8 +106,41 @@ int main(){
     }
     assert(!smarttube::selectLiveHls(portraitMaster,origin+"/master",1080,60,best,error,nullptr,"original",true));
     assert(!smarttube::fitsUhd420(3840,3840) && !smarttube::fitsUhd420(2160,3842) && !smarttube::fitsUhd420(1439,2560));
+    static_assert((592+32)*(1280+32)<640*1280);
+    static_assert(smarttube::liveDecoderPixelLimit(592,1280)>=640*1280);
+    static_assert(smarttube::liveDecoderPixelLimit(3840,2160)>=3840*2176);
+    static_assert(smarttube::liveDecoderPixelLimit(2160,3840)>=2176*3840);
+    static_assert(smarttube::liveDecoderPixelLimit(3840,3840)==0);
     const std::string avc="#EXT-X-STREAM-INF:BANDWIDTH=5000000,CODECS=\"avc1.640028,mp4a.40.2\",RESOLUTION=1920x1080,FRAME-RATE=59.94\na.m3u8\n";
     const std::string vp9="#EXT-X-STREAM-INF:BANDWIDTH=4000000,CODECS=\"vp09.00.51.08,mp4a.40.2\",RESOLUTION=1920x1080,FRAME-RATE=59.94\nv.m3u8\n";
+    std::vector<smarttube::LiveHlsVariant> formats;
+    assert(smarttube::selectLiveHls(first+avc+vp9,base,2160,60,best,error,nullptr,"original",true,&formats));
+    assert(formats.size()==2 && formats[0].url!=formats[1].url && formats[0].vp9!=formats[1].vp9);
+    VideoFormatMenu menu;
+    VideoFormat avcFormat{VideoDelivery::Playlist,1920,1080,59940,5000000,0,"AVC"};
+    VideoFormat vp9Format{VideoDelivery::Playlist,1920,1080,59940,4000000,0,"VP9"};
+    VideoFormat portrait{VideoDelivery::Segments,1440,2560,60000,9020000,0,"VP9"};
+    for(const auto& row:{avcFormat,portrait,vp9Format,portrait})menu.add(row);
+    assert(menu.rows.size()==3 && menu.rows.front()==portrait);
+    assert(avcFormat.label()=="1080p  AVC  59.94 fps  5.00 Mbps");
+    assert(portrait.label()=="1440p  VP9  60 fps  9.02 Mbps");
+    menu.choice=vp9Format;menu.playing=avcFormat;menu.fallback("Unavailable");
+    assert(menu.choice.automatic() && menu.playing==avcFormat && menu.notice=="Unavailable");
+    VideoFormatMenu crowded;
+    for(unsigned i=1;i<=96;++i){auto row=avcFormat;row.bitrate=i;crowded.add(row);}
+    auto uhd=portrait;uhd.width=3840;uhd.height=2160;
+    crowded.add(uhd);
+    assert(crowded.rows.size()==96 && crowded.rows.front()==uhd && uhd.label().find("4K")!=std::string::npos);
+    crowded.markSegmentRefused(uhd);crowded.markSegmentRefused(uhd);
+    assert(crowded.refusedSegments.size()==1 && crowded.segmentRefused(uhd) && !crowded.segmentRefused(avcFormat));
+    menu.setVerification(vp9Format,2);
+    assert(menu.playingFallback());
+    assert(!menu.selectRequiresRestart(avcFormat) && menu.choice==avcFormat);
+    assert(!menu.selectRequiresRestart(avcFormat) && !menu.playingFallback());
+    assert(menu.selectRequiresRestart(vp9Format));
+    assert(menu.selectRequiresRestart({}) && menu.playingFallback());
+    menu.playing=vp9Format;
+    assert(!menu.playingFallback());
     for(const auto& variants:{avc+vp9,vp9+avc}){
         assert(smarttube::selectLiveHls(first+variants,origin+"/m.m3u8",1080,60,best,error,nullptr,"original",true));
         assert(best.vp9 && best.url==origin+"/v.m3u8");

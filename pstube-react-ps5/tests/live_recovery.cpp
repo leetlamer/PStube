@@ -66,6 +66,13 @@ int main(){
     assert(!recovery.retry(true,0,0) && recovery.retry(true,0,31000000));
 
     std::string doc=R"({"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"abcdefghijk"},"microformat":{"playerMicroformatRenderer":{"liveBroadcastDetails":{"isLiveNow":true}}},"streamingData":{"adaptiveFormats":[{"itag":99,"mimeType":"video/mp4; codecs=\"hvc1.1.6.L153.B0\"","width":3840,"height":2160,"fps":60,"url":"https://cdn.googlevideo.com/videoplayback?source=yt_live_broadcast&n=issued"}]}})";
+    smarttube::PlayerInfo denied;
+    denied.status="UNPLAYABLE";denied.reason="The page needs to be reloaded.";
+    assert(smarttube::playerRequestsReload(denied));
+    denied.errorDetail="Sign in to confirm your age";
+    assert(!smarttube::playerRequestsReload(denied));
+    denied.status="LOGIN_REQUIRED";denied.reason="Sign in to confirm you're not a bot";
+    assert(!smarttube::playerRequestsReload(denied));
     PlayerResponseStream response;
     assert(response.append(doc.data(),doc.size())==doc.size() && response.finish());
     auto info=smarttube::playerInfo(response.root);assert(info.live && response.offeredVideoEdge==2160);
@@ -80,6 +87,8 @@ int main(){
         for(char ch:body)assert(parser.append(&ch,1)==1);
         assert(parser.finish());return smarttube::playerInfo(parser.root);
     };
+    auto file=parse(R"({"streamingData":{"adaptiveFormats":[{"itag":999,"mimeType":"video/mp4; codecs=\"vp09.00.51.08\"","width":1920,"height":1080,"url":"https://example.test/video","contentLength":"987654"}]}})");
+    assert(file.streams.size()==1 && file.streams[0].adaptive && file.streams[0].url=="https://example.test/video");
     auto marked=doc;
     marked.replace(marked.find("source=yt_live_broadcast"),24,"live=1");
     auto live=parse(marked);video={};considerLiveAdaptive(video,live,"test",2160);assert(video.quality()==2160);
@@ -106,4 +115,8 @@ int main(){
     smarttube::Json cards;std::string error;
     assert(smarttube::parseJson(R"({"items":[{"videoId":"scheduled","title":"Launch","upcomingEventData":{"startTime":"2030000000"}},{"videoId":"live","title":"Upcoming news","thumbnailOverlays":[{"thumbnailOverlayTimeStatusRenderer":{"style":"LIVE"}}]}]})",cards,error));
     auto listed=smarttube::catalog(cards);assert(listed.size()==2 && listed[0].badge=="UPCOMING" && listed[1].badge=="LIVE");
+    assert(smarttube::parseJson(R"({"items":[{"videoId":"abcdefghijk","title":"First","navigationEndpoint":{"watchEndpoint":{"videoId":"abcdefghijk","playlistId":"PLabc-123"}}},{"videoId":"differentID","title":"Other","navigationEndpoint":{"watchEndpoint":{"videoId":"abcdefghijk","playlistId":"PLwrong"}}}]})",cards,error));
+    listed=smarttube::catalog(cards);
+    assert(listed.size()==2 && listed[0].playbackPlaylistId=="PLabc-123" && listed[1].playbackPlaylistId.empty());
+
 }
