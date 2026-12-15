@@ -5,6 +5,22 @@
 #include <stdlib.h>
 
 namespace smarttube {
+std::string youtubeWatchUrl(const std::string& id){
+    if(id.size()!=11 || id.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")!=id.npos)return {};
+    return "https://www.youtube.com/watch?v="+id;
+}
+ViewerCheck viewerCheckFor(const std::string& status,const std::string& reason){
+    if(status=="AGE_CHECK_REQUIRED")return ViewerCheck::Age;
+    if(status=="CONTENT_CHECK_REQUIRED")return ViewerCheck::Content;
+    const bool login=status=="LOGIN_REQUIRED" || status=="SIGN_IN_REQUIRED";
+    if(!login && status!="UNPLAYABLE" && status!="ERROR")return ViewerCheck::None;
+    std::string message=reason;
+    for(char& c:message)if(c>='A' && c<='Z')c=char(c-'A'+'a');
+    if(message.find("confirm your age")!=message.npos || message.find("verify your age")!=message.npos)return ViewerCheck::Age;
+    if(message.find("not a bot")!=message.npos)return ViewerCheck::Human;
+    return login?ViewerCheck::SignIn:ViewerCheck::None;
+}
+
 namespace {
 int bounded(int value,int minimum,int maximum) { return std::max(minimum,std::min(value,maximum)); }
 std::string text(const Json* node) {
@@ -91,6 +107,16 @@ void videos(const Json& node,std::vector<Video>& output,unsigned depth) {
         bool duplicate=false;for(const auto& old:output) if(old.id==id) duplicate=true;
         if(!duplicate) {
             Video video{id,text(title),text(node.get("longBylineText")),{}};
+            for(const auto* endpoint:{path(&node,{"onSelectCommand","watchEndpoint"}),
+                    path(&node,{"rendererContext","commandContext","onTap","innertubeCommand","watchEndpoint"}),
+                    path(&node,{"onTap","innertubeCommand","watchEndpoint"}),path(&node,{"navigationEndpoint","watchEndpoint"})}){
+                if(!endpoint || endpoint->string("videoId")!=id)continue;
+                const auto playlist=endpoint->string("playlistId");
+                if(!playlist.empty() && playlist.size()<=128 && playlist.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")==playlist.npos){
+                    video.playbackPlaylistId=playlist;
+                    break;
+                }
+            }
             if(video.channel.empty()) video.channel=text(node.get("shortBylineText"));
             video.views=text(node.get("viewCountText"));if(video.views.empty()) video.views=text(node.get("shortViewCountText"));
             video.published=text(node.get("publishedTimeText"));
@@ -146,7 +172,7 @@ void videos(const Json& node,std::vector<Video>& output,unsigned depth) {
                     const bool portrait=width>0 && thumb.integer("height")>width;
                     if(shorts && chosenPortrait && !portrait)continue;
                     if(video.thumbnail.empty() || (shorts && portrait && !chosenPortrait) ||
-                       (width>=480 && (chosenWidth<480 || width<chosenWidth)) || (chosenWidth<480 && width>chosenWidth)){
+                       (width>=640 && (chosenWidth<640 || width<chosenWidth)) || (chosenWidth<640 && width>chosenWidth)){
                         video.thumbnail=url;chosenWidth=width;chosenPortrait=portrait;
                     }
                 }
@@ -212,13 +238,6 @@ std::string continuation(const Json& node,unsigned depth) {
     for(const auto& child:node.children) {auto token=continuation(child,depth+1);if(!token.empty()) return token;}
     return {};
 }
-std::string context(const std::string& client,const std::string& version) {
-    return "\"context\":{\"client\":{\"clientName\":"+quoteJson(client)+",\"clientVersion\":"+quoteJson(version)+",\"hl\":\"en\",\"gl\":\"US\"}}";
-}
-Request request(const char* endpoint,const std::string& fields,const std::string& client,const std::string& version) {
-    return {std::string("https://www.youtube.com/youtubei/v1/")+endpoint,"{"+context(client,version)+","+fields+"}",
-            "Mozilla/5.0 (PlayStation 4; SmartTube PS4 development)",client,version};
-}
 }
 std::vector<Video> channelCatalog(const Json& response) {std::vector<Video> result;channels(response,result,0);return result;}
 std::vector<Video> playlistCatalog(const Json& response) {std::vector<Video> result;playlists(response,result,0);return result;}
@@ -262,11 +281,44 @@ void countCatalog(const Json& node,CatalogStats& stats,unsigned depth) {
 }
 CatalogStats catalogStats(const Json& response) {CatalogStats stats;countCatalog(response,stats,0);return stats;}
 std::vector<Video> catalog(const Json& response) { std::vector<Video> result;videos(response,result,0);return result; }
+std::string PlayerInfo::playbackError() const {
+    if(errorDetail.empty())return reason.empty()?status:reason;
+    if(reason.empty() || reason==errorDetail)return errorDetail;
+    return reason+" "+errorDetail;
+}
+bool PlayerInfo::requiresClientUpdate() const {
+    if(status!="UNPLAYABLE" && status!="ERROR")return false;
+    auto message=playbackError();
+    for(char& c:message)if(c>='A' && c<='Z')c=char(c-'A'+'a');
+    return message.find("latest version of youtube")!=message.npos ||
+           message.find("update your youtube app")!=message.npos ||
+           message.find("no longer supported on this device")!=message.npos;
+}
+bool playerRequestsReload(const PlayerInfo& info){
+    return info.status=="UNPLAYABLE" && info.reason=="The page needs to be reloaded." &&
+        !info.requiresClientUpdate() && viewerCheckFor(info.status,info.playbackError())==ViewerCheck::None;
+}
+
 PlayerInfo playerInfo(const Json& response) {
     PlayerInfo out;
     if(auto* config=path(&response,{"playerConfig","mediaCommonConfig","mediaUstreamerRequestConfig"}))
         out.sabrConfig=config->string("videoPlaybackUstreamerConfig");
-    if(const auto* status=response.get("playabilityStatus")) {out.status=status->string("status");out.reason=status->string("reason");}
+    if(const auto* status=response.get("playabilityStatus")){
+        out.status=status->string("status");
+        out.reason=status->string("reason");
+        if(out.status!="OK"){
+            if(const auto* renderer=path(status,{"errorScreen","playerErrorMessageRenderer"})){
+                const auto title=text(renderer->get("reason"));
+                if(out.reason.empty())out.reason=title;
+                else if(title!=out.reason)out.errorDetail=title;
+                const auto detail=text(renderer->get("subreason"));
+                if(!detail.empty() && detail!=out.reason && detail!=out.errorDetail){
+                    if(!out.errorDetail.empty())out.errorDetail+=" ";
+                    out.errorDetail+=detail;
+                }
+            }
+        }
+    }
     if(const auto* details=response.get("videoDetails")) {if(const auto* flag=details->get("isLive")) out.live=flag->type==Json::Bool && flag->text=="true";out.title=details->string("title");out.videoId=details->string("videoId");const auto length=details->string("lengthSeconds");if(length.size()<=5 && length.find_first_not_of("0123456789")==std::string::npos && !length.empty()) {const auto seconds=strtoul(length.c_str(),nullptr,10);if(seconds<=43200) out.durationMs=(unsigned)seconds*1000;}}
     if(const auto* micro=response.get("microformat"))if(const auto* renderer=micro->get("playerMicroformatRenderer"))
         if(const auto* broadcast=renderer->get("liveBroadcastDetails"))if(const auto* now=broadcast->get("isLiveNow"))
@@ -334,56 +386,6 @@ PlaybackChoice chooseStream(const PlayerInfo& info,DecoderCaps caps,int height) 
     if(!info.sabr.empty()) return {PlaybackRequirement::SabrTransport};
     return {PlaybackRequirement::NoCompatibleStream};
 }
-Request searchRequest(const std::string& query,const std::string& client,const std::string& version) {
-    return request("search","\"query\":"+quoteJson(query),client,version);
 }
-namespace {
-struct AnonymousProfile {const char *tag,*name,*version,*number,*agent,*model,*os;};
-// Pinned upstream Constants.kt, DefaultHeaders.kt and VideoInfoService.CLIENT_LIST.
-const AnonymousProfile anonymousProfiles[]={
-    {"TV","TVHTML5","7.20260901.15.00","7",
-     "Mozilla/5.0 (Linux armeabi-v7a; Android 7.1.2; Fire OS 6.0) Cobalt/22.lts.3.306369-gold (unlike Gecko) v8/8.8.278.8-jit gles Starboard/13, Amazon_ATV_mediatek8695_2019/NS6294 (Amazon, AFTMM, Wireless) com.amazon.firetv.youtube/22.3.r2.v66.0","",""},
-    {"VISIONOS","VISIONOS","1.02","101",
-     "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15","RealityDevice17,1","26.5.23O471"},
-    {"TV_DOWNGRADED","TVHTML5","5.20260901","7",
-     "Mozilla/5.0 (DirectFB; Linux x86_64) Cobalt/4.13031-qa (unlike Gecko) Starboard/1","",""},
-    {"WEB_SAFARI","WEB","2.20260907.06.00","1",
-     "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15","",""},
-    {"IOS","IOS","21.26.4","5",
-     "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)","iPhone16,2","18.3.2.22D82"}
-};
-}
-const char* anonymousProfileName(unsigned index) {return index<=IosLiveProfile?anonymousProfiles[index].tag:"INVALID";}
-Request anonymousPlayerRequest(const std::string& id,unsigned index,const std::string& visitor,const std::string& tvVersion,unsigned tvTimestamp,PlaybackScreen screen) {
-    if(index>IosLiveProfile) return {};
-    const auto& p=anonymousProfiles[index];
-    const bool currentTv=index==0 && tvVersion.size()<=32 && tvVersion.rfind("7.",0)==0 &&
-                         tvVersion.find_first_not_of("0123456789.")==std::string::npos;
-    Request out=playerRequest(id,p.name,currentTv?tvVersion:p.version);
-    out.userAgent=p.agent;out.clientNumber=p.number;
-    // Use server-issued visitor context, never a fabricated token or account cookie.
-    out.visitorData=visitor.size()<=8192?visitor:std::string();
-    out.body="{\"context\":{\"client\":{\"clientName\":"+quoteJson(p.name)+",\"clientVersion\":"+quoteJson(out.clientVersion)+
-        ",\"clientScreen\":\"WATCH\",\"userAgent\":"+quoteJson(p.agent)+",\"hl\":\"en\",\"gl\":\"US\",\"acceptLanguage\":\"en-US\",\"acceptRegion\":\"US\",\"utcOffsetMinutes\":0";
-    if(screen.valid()){
-        out.body+=",\"screenWidthPoints\":"+std::to_string(screen.width)+",\"screenHeightPoints\":"+std::to_string(screen.height)+
-                  ",\"screenPixelDensity\":1,\"screenDensityFloat\":1";
-    }
-    if(*p.model) out.body+=",\"deviceModel\":"+quoteJson(p.model)+",\"osVersion\":"+quoteJson(p.os);
-    if(index==IosLiveProfile)out.body+=",\"deviceMake\":\"Apple\",\"osName\":\"iPhone\"";
-    if(!out.visitorData.empty()) out.body+=",\"visitorData\":"+quoteJson(out.visitorData);
-    out.body+="}},\"videoId\":"+quoteJson(id);
-    if(screen.valid() || (index==0 && (currentTv || tvTimestamp))){
-        out.body+=",\"playbackContext\":{\"contentPlaybackContext\":{\"html5Preference\":\"HTML5_PREF_WANTS\"";
-        if(index==0 && tvTimestamp>=10000 && tvTimestamp<=99999)out.body+=",\"signatureTimestamp\":"+std::to_string(tvTimestamp);
-        out.body+="},\"devicePlaybackCapabilities\":{\"supportsVp9Encoding\":true}}";
-    }
-    out.body+="}";
-    return out;
-}
-Request playerRequest(const std::string& id,const std::string& client,const std::string& version) {
-    // This describes the endpoint contract; client capabilities, visitor/session
-    // context and token/signature processing still belong in the service port.
-    return request("player","\"videoId\":"+quoteJson(id),client,version);
-}
-}
+
+#include "smarttube_service.inc"

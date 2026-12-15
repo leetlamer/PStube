@@ -1,4 +1,5 @@
 #pragma once
+#include "app_storage.h"
 #include "oauth.h"
 #include <algorithm>
 #include <cstdio>
@@ -14,7 +15,7 @@ public:
     unsigned active=0;int preferred=-1;std::vector<unsigned> slots;
     void init(const std::string& path,const OAuth& configured) {base_=path;configured_=configured;active=0;preferred=-1;slots.clear();}
     bool restore(OAuth& oauth) {
-        const auto path=base_+".accounts.json";FILE* file=fopen(path.c_str(),"rb");
+        const auto path=base_+".accounts.json";FILE* file=appStorage::readFile(path.c_str());
         if(!file) {
             OAuth old=configured_;if(!old.loadTokens(base_.c_str())) return false;
             oauth=old;return remember(oauth,true);
@@ -37,8 +38,15 @@ public:
         if(!target) for(unsigned slot:slots) {OAuth saved;if(load(slot,saved) && saved.refreshToken==oauth.refreshToken) {target=slot;break;}}
         if(!target) for(unsigned slot=1;slot<=5;++slot) if(std::find(slots.begin(),slots.end(),slot)==slots.end()) {target=slot;break;}
         if(!target || !oauth.saveTokens(tokenPath(target).c_str())) return false;
-        if(std::find(slots.begin(),slots.end(),target)==slots.end()) slots.push_back(target);
-        active=target;return persist();
+        const bool newSlot=std::find(slots.begin(),slots.end(),target)==slots.end();
+        if(!newSlot && active==target)return true;
+        const unsigned previous=active;
+        if(newSlot)slots.push_back(target);
+        active=target;
+        if(persist())return true;
+        active=previous;
+        if(newSlot){slots.pop_back();remove(tokenPath(target).c_str());}
+        return false;
     }
     bool guest(OAuth& oauth) {active=0;oauth=configured_;oauth.clear();return persist();}
     bool cycle(OAuth& oauth) {
@@ -53,12 +61,19 @@ public:
     bool useLastSelected() {preferred=-1;return persist();}
     std::string searchHistoryPath() const {return tokenPath(active)+".search.json";}
     bool forget(OAuth& oauth) {
-        if(active && remove(searchHistoryPath().c_str())!=0 && errno!=ENOENT) return false;
-        if(preferred==(int)active) preferred=-1;
-        if(active && remove(tokenPath(active).c_str())!=0) return false;
-        slots.erase(std::remove(slots.begin(),slots.end(),active),slots.end());
-        // Remove legacy input after explicit sign-out, so deleted accounts do not migrate again.
-        remove(base_.c_str());return guest(oauth);
+        if(!active){oauth=configured_;oauth.clear();return true;}
+        auto removeLocal=[](const std::string& path){return remove(path.c_str())==0 || errno==ENOENT;};
+        // Complete file cleanup before releasing the slot for reuse. Missing files
+        // are expected when retrying after an interrupted local write.
+        if(!removeLocal(base_) || !removeLocal(searchHistoryPath()) || !removeLocal(tokenPath(active)))return false;
+        const unsigned removed=active;
+        const int oldPreferred=preferred;
+        const auto oldSlots=slots;
+        if(preferred==int(removed))preferred=-1;
+        slots.erase(std::remove(slots.begin(),slots.end(),removed),slots.end());
+        active=0;
+        if(!persist()){active=removed;preferred=oldPreferred;slots=oldSlots;return false;}
+        oauth=configured_;oauth.clear();return true;
     }
 private:
     std::string base_;OAuth configured_;
@@ -67,7 +82,7 @@ private:
     bool persist() const {
         const auto path=base_+".accounts.json",temp=path+".part";
         std::string data="{\"preferred\":"+std::to_string(preferred)+",\"active\":"+std::to_string(active)+",\"slots\":[";for(size_t i=0;i<slots.size();++i) {if(i) data+=",";data+=std::to_string(slots[i]);}data+="]}";
-        const int fd=open(temp.c_str(),O_WRONLY|O_CREAT|O_TRUNC,0600);if(fd<0) return false;
+        const int fd=appStorage::scratch(temp.c_str());if(fd<0) return false;
         bool ok=fchmod(fd,0600)==0;size_t at=0;while(ok && at<data.size()) {const auto n=write(fd,data.data()+at,data.size()-at);if(n<=0) ok=false;else at+=(size_t)n;}
         if(close(fd)!=0) ok=false;if(!ok || rename(temp.c_str(),path.c_str())!=0) {remove(temp.c_str());return false;}return true;
     }

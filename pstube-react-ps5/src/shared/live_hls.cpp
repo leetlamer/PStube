@@ -84,7 +84,8 @@ bool preferLiveHlsVariant(const LiveHlsVariant& candidate,const LiveHlsVariant& 
     if(candidate.frameRate!=current.frameRate)return candidate.frameRate>current.frameRate;
     return candidate.width==current.width && candidate.height==current.height && candidate.vp9 && !current.vp9;
 }
-bool selectLiveHls(const std::string& master,const std::string& base,unsigned height,unsigned fps,LiveHlsVariant& out,std::string& error,LiveHlsDiagnostics* diagnostics,const std::string& language,bool highResolutionAvc) {
+bool selectLiveHls(const std::string& master,const std::string& base,unsigned height,unsigned fps,LiveHlsVariant& out,std::string& error,LiveHlsDiagnostics* diagnostics,const std::string& language,bool highResolutionAvc,std::vector<LiveHlsVariant>* formats) {
+    if(formats)formats->clear();
     out={};error.clear();LiveHlsDiagnostics local;auto& stats=diagnostics?*diagnostics:local;stats={};
     std::vector<std::string> list;if(!url(base) || !lines(master,list)) {error="Invalid live HLS master playlist";return false;}
     height=std::min(height,2160u);fps=std::min(fps,60u);std::string pending;
@@ -134,6 +135,7 @@ bool selectLiveHls(const std::string& master,const std::string& base,unsigned he
         candidate.hevc=codecs.find("hvc1.")!=std::string::npos || codecs.find("hev1.")!=std::string::npos;
         candidate.url=target;candidate.audioUrl=audioUrl;candidate.width=w;candidate.height=h;
         candidate.frameRate=f;candidate.fps=unsigned(ceil(f));candidate.bandwidth=bandwidth;
+        if(formats && formats->size()<96)formats->push_back(candidate);
         if(preferLiveHlsVariant(candidate,out)){
             out=std::move(candidate);
             if(!audioUrl.empty()) {

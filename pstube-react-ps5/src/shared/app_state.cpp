@@ -1,3 +1,4 @@
+#include "app_storage.h"
 #include "app_state.h"
 #include <algorithm>
 #include <stdio.h>
@@ -30,7 +31,7 @@ int PlaybackQuality::observe(int sourceHeight,unsigned sourceFps,unsigned delive
     poorWindows=0;height=sourceHeight>1440?1440:1080;return height;
 }
 bool Library::load(const char* path) {
-    FILE* f=fopen(path,"rb");if(!f) return false;
+    FILE* f=appStorage::readFile(path);if(!f) return false;
     std::string bytes;char buffer[4096];size_t n;
     while((n=fread(buffer,1,sizeof(buffer),f))!=0 && bytes.size()+n<=128*1024) bytes.append(buffer,n);
     const bool ok=feof(f) && !ferror(f);fclose(f);
@@ -68,7 +69,7 @@ bool Library::save(const char* path) const {
         for(const auto& video:*item.second) {if(!first) bytes+=",";first=false;bytes+=videoJson(video);}bytes+="]";
     }
     bytes+="}";if(bytes.size()>128*1024) return false;const std::string temporary=std::string(path)+".part";
-    FILE* f=fopen(temporary.c_str(),"wb");if(!f) return false;
+    FILE* f=appStorage::writeFile(temporary.c_str());if(!f) return false;
     bool ok=fwrite(bytes.data(),1,bytes.size(),f)==bytes.size();if(fclose(f)!=0) ok=false;
     if(!ok || rename(temporary.c_str(),path)!=0) {remove(temporary.c_str());return false;}return true;
 }
@@ -107,7 +108,7 @@ bool sameSearch(const std::string& a,const std::string& b) {
 void Keyboard::open(const std::string& path,const std::string& query) {
     *this=Keyboard{};
     value=searchTerm(query);
-    FILE* file=fopen(path.c_str(),"rb");
+    FILE* file=appStorage::readFile(path.c_str());
     if(!file) return;
     char buffer[8192];
     const size_t size=fread(buffer,1,sizeof(buffer),file);
@@ -132,7 +133,7 @@ bool Keyboard::remember(const std::string& path) {
     for(size_t i=0;i<recent.size();++i){if(i)bytes+=',';bytes+=quoteJson(recent[i]);}
     bytes+="]";
     const auto temp=path+".part";
-    FILE* file=fopen(temp.c_str(),"wb");
+    FILE* file=appStorage::writeFile(temp.c_str());
     if(!file) return false;
     bool ok=fwrite(bytes.data(),1,bytes.size(),file)==bytes.size();
     if(fclose(file)!=0) ok=false;

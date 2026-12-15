@@ -31,7 +31,7 @@ public:
     int glyphAdvance(unsigned character,int size);
     void warmText(const std::string& value,int size);
     void text(const std::string& value,int x,int y,int size,uint32_t color,int width=1800,int lines=1);
-    void image(const Image& value,Rect view);
+    void image(const Image& value,Rect view,bool smooth=false);
     unsigned loadIcons();
     bool icon(const std::string& name,Rect view,uint32_t tint=0xffeef6ff);
     void marquee(const std::string& value,int x,int y,int size,uint32_t color,int width,double seconds);
@@ -44,7 +44,7 @@ private:
     int originX_=0,originY_=0;cube::Surface surface_{};Rect clip_{0,0,8192,8192};
 };
 enum Menu {Home=0,Search,Subscriptions,Channels,AccountHistory,Playlists,Liked,Music,Gaming,Live,News,Shorts,Favorites,LocalHistory,Settings,Quit};
-void drawPlaybackCheck(Canvas&,const Video&,const std::string& reason,const std::string& signedInIssue,bool linked);
+void drawPlaybackCheck(Canvas&,const Video&,const std::string& reason,const std::string& signedInIssue,bool linked,ViewerCheck check,bool authenticated,bool hasNext=false,int countdown=0,bool recognizedLogin=false,const std::string& browserStatus={},int retryWait=0);
 constexpr int MenuCount=16;
 const char* menuLabel(int index);
 struct BrowseView {
@@ -67,7 +67,7 @@ void drawBrowse(Canvas& canvas,const BrowseView& view);
 void drawKeyboard(Canvas& canvas,const Keyboard& keyboard);
 void drawSearchKeys(Canvas& canvas,const Keyboard& keyboard,int top);
 void drawSearchQuery(Canvas& canvas,const Keyboard& keyboard,Rect box,int size,uint32_t color);
-void drawAccountOptions(Canvas& canvas,int selected,const std::string& name,const std::string& status,int startup,unsigned saved);
+void drawAccountOptions(Canvas& canvas,int selected,const std::string& name,const std::string& status,int startup,unsigned saved,bool linked,bool confirming);
 void drawAccount(Canvas& canvas,const std::string& status,const std::string& code,const std::string& url);
 void drawSettings(Canvas& canvas,const Library& library,int selected);
 void drawPlayer(Canvas& canvas,const Video& video,const Image& frame,bool controls,bool paused,bool ended,

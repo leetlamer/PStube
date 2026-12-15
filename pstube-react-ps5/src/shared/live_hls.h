@@ -13,7 +13,7 @@ struct LiveHlsMediaInfo {
     uint64_t sequence=0;std::vector<std::string> segmentUrls;
 };
 bool preferLiveHlsVariant(const LiveHlsVariant& candidate,const LiveHlsVariant& current);
-bool selectLiveHls(const std::string& master,const std::string& base,unsigned height,unsigned fps,LiveHlsVariant& out,std::string& error,LiveHlsDiagnostics* diagnostics=nullptr,const std::string& language="original",bool highResolutionAvc=false);
+bool selectLiveHls(const std::string& master,const std::string& base,unsigned height,unsigned fps,LiveHlsVariant& out,std::string& error,LiveHlsDiagnostics* diagnostics=nullptr,const std::string& language="original",bool highResolutionAvc=false,std::vector<LiveHlsVariant>* formats=nullptr);
 bool validateLiveHlsMedia(const std::string& media,const std::string& base,std::string& error,LiveHlsMediaInfo* info=nullptr);
 const char* liveMediaSignature(const std::string& bytes);
 }

@@ -1,3 +1,4 @@
+#include "photo_sampling.h"
 #include "../card_progress.h"
 #include "app_ui.h"
 #include "../generated/smarttube_icons.h"
@@ -100,7 +101,7 @@ void Canvas::roundedRect(Rect v,int radius,uint32_t color) {
     }
 }
 void Canvas::roundImageTop(const Image& value,Rect v,int radius,uint32_t outside) {
-    image(value,v);int r=std::max(0,std::min(radius,std::min(v.w,v.h)/2));
+    image(value,v,true);int r=std::max(0,std::min(radius,std::min(v.w,v.h)/2));
     for(int y=0;y<r;++y) {int d=r-1-y;int inset=(int)std::ceil(r-std::sqrt((double)r*r-(double)d*d));rect(v.x,v.y+y,inset,1,outside);rect(v.x+v.w-inset,v.y+y,inset,1,outside);}
 }
 void Canvas::roundedImage(const Image& value,Rect view,int radius,uint32_t outside) {
@@ -156,7 +157,7 @@ void Canvas::marquee(const std::string& value,int x,int y,int size,uint32_t colo
     }
 }
 
-void Canvas::image(const Image& value,Rect view) {
+void Canvas::image(const Image& value,Rect view,bool smooth) {
     if(value.width<1 || value.height<1 || value.pixelCount()!=(size_t)value.width*value.height) {rect(view.x,view.y,view.w,view.h,0xff000000);return;}
     auto fit=fitVideo(value.width,value.height,view);
     if(fit.x!=view.x || fit.y!=view.y || fit.w!=view.w || fit.h!=view.h) rect(view.x,view.y,view.w,view.h,0xff000000);
@@ -170,6 +171,23 @@ void Canvas::image(const Image& value,Rect view) {
         memcpy(surface_.pixels+(size_t)top*surface_.pitch+left,
                value.data()+(size_t)(top-fit.y)*value.width,
                (size_t)(bottom-top)*value.width*sizeof(uint32_t));
+        return;
+    }
+    if(smooth && (fit.w!=value.width || fit.h!=value.height)){
+        PhotoTap columns[1920];
+        for(int x=left;x<right;++x)columns[x-left]=photoTap(x-fit.x,fit.w,value.width);
+        for(int y=top;y<bottom;++y){
+            const auto row=photoTap(y-fit.y,fit.h,value.height);
+            auto* upper=value.data()+size_t(row.first)*value.width;
+            auto* lower=value.data()+size_t(row.second)*value.width;
+            auto* target=surface_.pixels+size_t(y)*surface_.pitch+left;
+            for(int x=0;x<right-left;++x){
+                const auto col=columns[x];
+                const auto a=mixPhotoPixels(upper[col.first],upper[col.second],col.fraction);
+                const auto b=mixPhotoPixels(lower[col.first],lower[col.second],col.fraction);
+                target[x]=mixPhotoPixels(a,b,row.fraction);
+            }
+        }
         return;
     }
     int sourceX[1920];for(int x=left;x<right;++x) sourceX[x-left]=(x-fit.x)*value.width/fit.w;
@@ -206,17 +224,37 @@ std::shared_ptr<Image> decodeThumbnailRegion(const std::string& bytes,Rect crop)
     auto out=std::make_shared<Image>();out->width=320;out->height=180;out->pixels.resize(320*180);
     for(int y=0;y<180;++y) for(int x=0;x<320;++x) {auto* p=pixels+((size_t)(crop.y+y*crop.h/180)*w+crop.x+x*crop.w/320)*3;out->pixels[y*320+x]=0xff000000u|((uint32_t)p[0]<<16)|((uint32_t)p[1]<<8)|p[2];}stbi_image_free(pixels);return out;
 }
-void drawPlaybackCheck(Canvas& canvas,const Video& video,const std::string& reason,const std::string& signedInIssue,bool linked){
+void drawPlaybackCheck(Canvas& canvas,const Video& video,const std::string& reason,const std::string& signedInIssue,bool linked,ViewerCheck check,bool authenticated,bool hasNext,int countdown,bool recognizedLogin,const std::string& browserStatus,int retryWait){
     canvas.rect(0,0,1920,1080,0xff0b1017);
     canvas.text(video.title,120,140,38,0xffb9c9d9,1650);
-    canvas.text("Playback requires a YouTube check",120,292,54,0xffffffff,1180,2);
-    canvas.text(reason,120,453,34,0xffeef6ff,1130,3);
-    if(!signedInIssue.empty())
-        canvas.text("Signed-in player reported “"+signedInIssue+"”",120,627,26,0xffbacada,1130,2);
-    if(linked)canvas.text("Your account is still linked in PStube.",120,754,26,0xffbacada,1130);
-    canvas.accountQr("https://www.youtube.com/watch?v="+video.id,1380,310,8);
-    canvas.text("Scan to open this video on YouTube",1328,698,24,0xffeef6ff,475,2);
-    canvas.text("Cross  Try again     Circle  Back",120,910,27,0xffc2d0e0,1200);
+    const char* heading="YouTube requires a playback check";
+    switch(check){
+        case ViewerCheck::Age: heading="YouTube asks you to confirm your age";break;
+        case ViewerCheck::Human: heading="YouTube asks you to confirm you’re not a bot";break;
+        case ViewerCheck::SignIn: heading="YouTube asks you to sign in";break;
+        case ViewerCheck::Content: heading="YouTube asks you to confirm this content";break;
+        case ViewerCheck::AccountPlayback: heading="YouTube could not start signed-in playback";break;
+        case ViewerCheck::None: break;
+    }
+    const bool showBoth=linked && !authenticated && !signedInIssue.empty();
+    if(showBoth){
+        canvas.text("YouTube could not start signed-in playback",120,280,50,0xffffffff,1180,2);
+        canvas.text("Signed-in player response",120,408,25,0xffbacada,1130);
+        canvas.text(signedInIssue,120,453,34,0xffeef6ff,1130,2);
+        canvas.text("Guest player response",120,595,25,0xffbacada,1130);
+        canvas.text(reason,120,635,29,0xffeef6ff,1130,2);
+    }else{
+        canvas.text(heading,120,280,50,0xffffffff,1180,2);
+        canvas.text(authenticated?"Signed-in playback request":"Guest playback request",120,408,25,0xffbacada,1130);
+        canvas.text(reason,120,453,34,0xffeef6ff,1130,3);
+    }
+    if(linked)canvas.text(recognizedLogin?"YouTube recognized your login for this request.":"Your account is still linked in PStube.",120,754,26,0xffbacada,1130);
+    if(countdown>0)canvas.text("Playing the next video in "+std::to_string(countdown)+"s",120,822,30,0xffffffff,1200);
+    else if(!browserStatus.empty())canvas.text(browserStatus,120,822,27,0xffeef6ff,1250);
+    std::string actions=retryWithAccount(linked,check)?"Cross  Retry with my account":"Cross  Try again";
+    if(retryWait>0)actions="Retry available in "+std::to_string(retryWait)+"s";
+    if(hasNext)actions+="     Right  Next video";
+    canvas.text(actions+"     Circle  Back",120,910,27,0xffc2d0e0,1200);
 }
 void Canvas::accountQr(const std::string& url,int x,int y,int scale) {
     if(impl_->qrUrl!=url) {
@@ -378,12 +416,18 @@ void drawKeyboard(Canvas& c,const Keyboard& k) {
         c.text("Square  Shift     L1  Delete     R1  Search     Circle  Hide keyboard",326,sheetTop+445,23,muted,1268);
     }else c.text("Cross  Select     Circle  Back",326,1006,23,muted);
 }
-void drawAccountOptions(Canvas& c,int selected,const std::string& name,const std::string& status,int startup,unsigned saved) {
+void drawAccountOptions(Canvas& c,int selected,const std::string& name,const std::string& status,int startup,unsigned saved,bool linked,bool confirming) {
     c.rect(310,170,1610,830,0xff102941);c.text("Accounts",390,205,40,white,1390);
-    c.text("Active: "+(name.empty()?std::string("Guest"):name)+"  ·  "+std::to_string(saved)+" saved",390,274,27,white,1400);
+    c.text("Active: "+(linked?(name.empty()?std::string("Linked account"):name):std::string("Guest"))+"  ·  "+std::to_string(saved)+" saved",390,274,27,white,1400);
     c.text("Startup: "+(startup<0?std::string("Last selected account"):startup==0?std::string("Guest"):"Saved account "+std::to_string(startup)),390,320,24,muted,1400);
-    const char* rows[]={"Add / login with another account","Rotate to next saved account","Use Guest (keep saved accounts)","Set current account as startup default","Restore last selected account at startup","Remove current saved account"};
-    for(int i=0;i<6;++i) {const int y=382+i*65;c.rect(382,y,1410,57,i==selected?red:0xff19334e);c.text(rows[i],407,y+12,26,white,1360);}
+    if(confirming){
+        c.text("Sign out of this PS5?",390,407,38,white,1380);
+        c.text("This removes the current saved login and its local search history.",390,497,27,white,1400,2);
+        c.text("CROSS  Sign out     CIRCLE  Cancel",390,678,28,white,1380);
+        return;
+    }
+    const char* rows[]={linked?"Sign in with another account":"Sign in with a code","Rotate to next saved account","Use Guest (keep saved accounts)","Set current account as startup default","Restore last selected account at startup","Sign out of this PS5"};
+    for(int i=0;i<(linked?6:5);++i) {const int y=382+i*65;c.rect(382,y,1410,57,i==selected?red:0xff19334e);c.text(rows[i],407,y+12,26,white,1360);}
     c.text(status,390,818,23,muted,1380,2);c.text("UP / DOWN  Choose     CROSS  Select     CIRCLE  Back",390,918,24,muted,1400);
 }
 void drawAccount(Canvas& c,const std::string& status,const std::string& code,const std::string& url) {

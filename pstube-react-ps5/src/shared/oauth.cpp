@@ -1,3 +1,4 @@
+#include "app_storage.h"
 #include "oauth.h"
 #include "tv_oauth.h"
 #include <chrono>
@@ -9,7 +10,7 @@
 namespace smarttube {
 namespace {
 bool readJson(const char* path,Json& json,std::string* why=nullptr) {
-    FILE* f=fopen(path,"rb");if(!f) {if(why) *why=errno==ENOENT?"Configuration file is missing":"Configuration file could not be opened";return false;}std::string s;char b[1024];size_t n;
+    FILE* f=appStorage::readFile(path);if(!f) {if(why) *why=errno==ENOENT?"Configuration file is missing":"Configuration file could not be opened";return false;}std::string s;char b[1024];size_t n;
     while((n=fread(b,1,sizeof(b),f)) && s.size()+n<=16384) s.append(b,n);
     bool ok=feof(f) && !ferror(f);fclose(f);std::string error;
     if(s.compare(0,3,"\xef\xbb\xbf")==0) s.erase(0,3);
@@ -57,7 +58,7 @@ bool OAuth::loadTokens(const char* path) {
 }
 bool OAuth::saveTokens(const char* path) const {
     if(refreshToken.empty()) return false;const auto temp=std::string(path)+".part";
-    int fd=open(temp.c_str(),O_WRONLY|O_CREAT|O_TRUNC,0600);if(fd<0) return false;
+    int fd=appStorage::scratch(temp.c_str());if(fd<0) return false;
     if(fchmod(fd,0600)<0) {close(fd);remove(temp.c_str());return false;}
     auto data="{\"client_id\":"+quoteJson(clientId)+",\"refresh_token\":"+quoteJson(refreshToken);
     if(tv) data+=",\"mode\":\"tv\",\"tv_client_secret\":"+quoteJson(clientSecret)+",\"tv_device_id\":"+quoteJson(deviceId)+",\"tv_agent\":"+quoteJson(tvAgent);
