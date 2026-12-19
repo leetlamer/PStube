@@ -1,8 +1,10 @@
-# PStube 2.1.1 for PS5
+# PStube 2.2.0 for PS5
 
 This standalone PS5 app uses a native C++ port of SmartTube's MediaServiceCore request builder and client selection. PStube retains its PS React interface, PS5 network transport, segment readers and native VP9 player. No companion computer is needed.
 
 ## Installation
+
+The ZIP and PKG share title ID `PTUB50001` with 2.1.1. Use one installation method at a time. Close PStube and back up `/data/homebrew/PStube/settings/` before upgrading or switching installation methods.
 
 **Upgrading from 2.1.0?** The new PS5 title ID is `PTUB50001`. Your PS5 may show a new tile. Close PStube and check the title name in `/data/homebrew/PPSA99922/sce_sys/param.json` before moving anything. [Snes9x PS5](https://github.com/MisterTemaki/snes9xPS5) also uses that old folder. Leave it alone if it belongs to Snes9x or you are unsure.
 
@@ -10,11 +12,11 @@ If the old folder belongs to PStube, back up its `settings/` folder. For a ZIP u
 
 ### ZIP installation
 
-Extract `PStube-2.1.1-PS5.zip` and copy the included `homebrew/PStube` folder into `/data/homebrew/`. Merge with the existing folder and replace the app files. Check that the executable is at `/data/homebrew/PStube/eboot.bin`. Open **PStube v.2.1.1** with a compatible native PS5 homebrew loader. Keep the folder name exactly as shown.
+Extract `PStube-2.2.0-PS5.zip` and copy the included `homebrew/PStube` folder into `/data/homebrew/`. Merge with the existing folder and replace the app files. Check that the executable is at `/data/homebrew/PStube/eboot.bin`. Open **PStube v.2.2.0** with a compatible native PS5 homebrew loader. Keep the folder name exactly as shown.
 
-### Optional PS5 homebrew PKG
+### PKG installation
 
-Use the ZIP or the PKG, one at a time. Both have the same title ID. The [updated 2.1.1 PKG](https://github.com/leetlamer/PStube/releases/download/v2.1.1/PStube-2.1.1-PS5.pkg) installed and launched successfully on PS5. It needs a compatible PS5 homebrew package installer and a writable `/data/homebrew/` directory. If the original package gave you `CE-100096-6`, download the replacement and check it against `SHA256SUMS` on the release page. Back up your settings before changing installation methods.
+Use a compatible PS5 homebrew package installer for `PStube-2.2.0-PS5.pkg`. Keep `/data/homebrew/` writable so PStube can save your settings, cache and logs. If you are switching from the ZIP, move the old app outside the folders your loader scans after backing up your settings.
 
 ## Local data
 
@@ -24,15 +26,21 @@ PStube creates three directories inside `/data/homebrew/PStube/` on launch. It s
 | --- | --- |
 | `settings/` | Playback and network preferences, library, account slots and search history |
 | `cache/` | Disposable channel images and video metadata |
-| `logs/` | The latest launch log in `pstube-v2.1.1.log` |
+| `logs/` | Current and previous sessions in `pstube-v2.2.0.log` and `pstube-v2.2.0.previous.log`, with `pstube-v2.2.0.fallback.log` if rotation fails |
 
-Close the app before deleting these directories. Clearing settings also removes saved sign-ins. The next launch recreates missing directories. Account and proxy credential files use mode `0600`. Anyone with access to the shared directories can still remove or replace entries.
+In **Settings → Storage**, choose **Clear cache** to remove saved images and in-memory seek previews or **Clear metadata** to remove cached video details and ratings. Press Cross to select, then Triangle to confirm or Circle to cancel. Both options keep accounts, history, favourites, settings and logs. Pictures and details reload as needed.
+
+Close the app before deleting these directories manually. Clearing settings also removes saved sign-ins. The next launch recreates missing directories. Account and proxy credential files use mode `0600`. Anyone with access to the shared directories can still remove or replace entries.
 
 Releases before 2.1.0 stored data directly under `/data`. This version leaves those files untouched and reuses any settings already inside the app folder. Pair again or, with the app closed, copy your existing `pstube-react-native-library.json`, `pstube-react-native-network.json`, `pstube-react-ps5-account.json*` and optional `pstube-ps5-oauth.json` into the new `settings/` directory. Preserve private file permissions. Leave old caches behind.
 
 ## Playback
 
 While watching an on-demand video, use Left or Right for 10-second steps and L2 or R2 for larger jumps. Release the controls to start a three-second countdown. Adjusting the time restarts the countdown. Press Cross to seek immediately or Circle to cancel.
+
+For faster starts, PStube requests SponsorBlock data while it loads the video details and opening seek preview. The home screen displays cached thumbnails first within each group of eight cards.
+
+If a stream stops responding or YouTube refuses a request, Automatic quality can switch to a lower resolution. If a replacement stream is refused immediately, PStube can try one more lower quality from the same response. Manual quality keeps your selected format when available. Playback can still stop if YouTube declines the available streams.
 
 Triangle opens Search. If you report a playback problem, please mention whether you used Guest or a linked account. Review launch logs for private information before sharing.
 
@@ -45,7 +53,15 @@ Run these commands from `pstube-react-ps5/` on the configured macOS build machin
 - `sh scripts/test-smarttube.sh` checks generated profiles, app storage and the native resolver against two SmartTube fixtures.
 - `sh scripts/test-host.sh` runs the UI and QuickJS renderer tests.
 - `python3 scripts/test-player.py` checks navigation, accounts, browsing, adaptive streams and decoding.
-- `python3 scripts/build.py` builds the title and preserves the matching ELF and manifest under `build/release-2.1.1/`.
+- `python3 scripts/build.py` builds the title and preserves the matching ELF and manifest under `build/release-2.2.0/`.
 - `python3 scripts/package.py` checks the executable, stages the five title files, verifies the archive and writes a SHA-256 receipt in `dist/`.
 
 The build uses the existing PS5 SDK, FFmpeg, Pacbrew and the pinned sources in the workspace's `reference/` directory. See [third-party notices](THIRD_PARTY.md).
+
+## Playback network engine
+
+Under Settings → Network, select Playback network engine with Left or Right, then choose Save and apply. The setting applies to new direct on-demand video and audio requests. Sign-in, catalog, live and segmented streams keep their existing protocol selection. Test connection checks basic connectivity. The playback log shows which protocol the media server selected.
+
+- Standard uses HTTP/1.1 and is the default for existing and new installs.
+- HTTP/2 preferred negotiates HTTP/2 over TLS when available. It can return to HTTP/1.1 on negotiation or HTTP/2 protocol failure.
+- Compatibility uses HTTP/1.1 with 2 MiB requests above 1440p, down from 4 MiB. This can increase the number of requests.
