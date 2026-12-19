@@ -39,8 +39,29 @@ int main(){
     assert(library.save(PSTUBE_SETTINGS "/library"));
     Library restored;
     assert(restored.load(PSTUBE_SETTINGS "/library") && restored.preferences.height==1080);
+    const char* oversized=PSTUBE_SETTINGS "/oversized";
+    std::ofstream(oversized)<<"{}"<<std::string(128*1024-2,' ')<<"x";
+    assert(!restored.load(oversized) && restored.preferences.height==1080);
+    std::string config=R"({"client_id":"valid.apps.googleusercontent.com","client_secret":"test"})";
+    config.resize(16384,' ');
+    std::ofstream(oversized)<<config<<"x";
+    OAuth bounded;
+    assert(!bounded.loadConfig(oversized) && bounded.clientId.empty());
+    std::ofstream(oversized)<<config;
+    assert(bounded.loadConfig(oversized));
+    fs::remove(oversized);
     probe::NetworkPreferences net;
     assert(net.save(PSTUBE_SETTINGS "/network") && net.load(PSTUBE_SETTINGS "/network"));
+    for(int mode=0;mode<playbackNetwork::Count;++mode){
+        net.engine=mode;
+        assert(net.save(PSTUBE_SETTINGS "/network"));
+        probe::NetworkPreferences recovered;
+        assert(recovered.load(PSTUBE_SETTINGS "/network") && recovered.engine==mode);
+    }
+    for(const char* legacy:{R"({"dns":0,"proxy":0,"port":8080})",R"({"dns":0,"proxy":0,"port":8080,"playbackEngine":99})"}){
+        std::ofstream(PSTUBE_SETTINGS "/network")<<legacy;
+        assert(net.load(PSTUBE_SETTINGS "/network") && net.engine==playbackNetwork::Standard);
+    }
     OAuth auth;
     auth.clientId="fixture";auth.refreshToken="local-only";
     AccountSlots slots;
@@ -61,9 +82,69 @@ int main(){
     std::ofstream("sentinel")<<"untouched";
     fs::create_symlink("../../sentinel",PSTUBE_SETTINGS "/library.part");
     assert(library.save(PSTUBE_SETTINGS "/library") && fs::file_size("sentinel")==9);
+    const char* current=PSTUBE_LOGS "/current.log";
+    const char* previous=PSTUBE_LOGS "/previous.log";
+    for(int session=1;session<=3;++session){
+        auto log=appStorage::startLog(current,previous);
+        assert(log && fprintf(log,"%d",session)==1 && fclose(log)==0 && mode(current)==0600);
+        if(session==1)assert(!fs::exists(previous));
+        else{
+            int old=0;
+            assert((std::ifstream(previous)>>old) && old==session-1 && mode(previous)==0600);
+        }
+    }
+    fs::create_directory(PSTUBE_LOGS "/blocked");
+    assert(!appStorage::startLog(current,PSTUBE_LOGS "/blocked") && fs::file_size(current)==1);
+    fs::remove(current);
+    fs::create_symlink("../../sentinel",current);
+    assert(!appStorage::startLog(current,previous) && fs::file_size("sentinel")==9);
+    auto proceed=[](unsigned,unsigned){return true;};
+    auto icon=nativeIconPath(nativeIconKey("example"));
+    auto metadata=nativeMetadataPath(video.id,PSTUBE_CACHE);
+    std::ofstream(icon+".tmp")<<"leftover";
+    std::ofstream(metadata+".tmp")<<"leftover";
+    for(auto name:{"icon-128.jpgcache","metadata-256.json","unrelated"})
+        std::ofstream(fs::path(PSTUBE_CACHE)/name)<<"keep";
+    auth.clientId="fixture";auth.refreshToken="local-only";
+    assert(slots.remember(auth,true));
+    auto cancelled=clearCacheSlots(CacheKind::Images,[](unsigned,unsigned){return false;});
+    assert(cancelled.cancelled && !cancelled.removed && fs::exists(icon));
+    auto images=clearCacheSlots(CacheKind::Images,proceed);
+    assert(images.missing==254 && !images.firstError);
+    assert(!images.failed && images.removed==2 && images.bytes==28 && !fs::exists(icon+".tmp"));
+    assert(!nativeReadIcon("example",bytes,4) && nativeReadMetadata(video.id,loaded));
+    assert(!clearCacheSlots(CacheKind::Images,proceed).removed);
+    nativeWriteIcon("example",image,sizeof(image));
+    auto details=clearCacheSlots(CacheKind::Metadata,proceed);
+    assert(details.missing==510 && !details.firstError);
+    assert(!details.failed && details.removed==2 && !fs::exists(metadata+".tmp"));
+    assert(!nativeReadMetadata(video.id,loaded) && nativeReadIcon("example",bytes,4)==4);
+    assert(restored.load(PSTUBE_SETTINGS "/library") && net.load(PSTUBE_SETTINGS "/network"));
+    assert(mode(PSTUBE_SETTINGS "/account.slot1")==0600 && fs::file_size(previous)==1);
+    for(auto name:{"icon-128.jpgcache","metadata-256.json","unrelated"})
+        assert(fs::file_size(fs::path(PSTUBE_CACHE)/name)==4);
+    assert(imageReads.largest==4 && metadataReads.largest>0);
+    assert(!imageReads.invalid && !metadataReads.invalid);
+    fs::resize_file(icon,18);
+    assert(!nativeReadIcon("example",bytes,4) && imageReads.invalid==1);
+    nativeWriteIcon("example",image,4);
+    std::fstream(icon,std::ios::in|std::ios::out|std::ios::binary).seekp(16).put('x');
+    assert(!nativeReadIcon("example",bytes,4) && imageReads.invalid==2);
+    std::ofstream(metadata)<<"{";
+    assert(!nativeReadMetadata(video.id,loaded) && metadataReads.invalid==1);
+    std::ofstream(metadata)<<std::string(metadataLimit+1,'x');
+    assert(!nativeReadMetadata(video.id,loaded) && metadataReads.invalid==2);
+    nativeWriteMetadata(video);
+    assert(nativeReadMetadata(video.id,loaded));
+    fs::remove(metadata);
+    fs::create_symlink("../../sentinel",metadata);
+    auto linked=clearCacheSlots(CacheKind::Metadata,proceed);
+    assert(linked.failed==1 && linked.firstError && !strcmp(linked.stage,"open_or_stat"));
+    assert(fs::is_symlink(metadata) && fs::file_size("sentinel")==9);
     fs::remove_all(PSTUBE_CACHE);
     fs::create_directory_symlink("..",PSTUBE_CACHE);
     assert(!appStorage::prepare());
+    assert(clearCacheSlots(CacheKind::Images,proceed).failed==1);
     nativeWriteMetadata(video);
     assert(!fs::exists(nativeMetadataPath(video.id,".")));
     fs::remove(PSTUBE_CACHE);
@@ -71,5 +152,5 @@ int main(){
     umask(mask);
     fs::current_path(before);
     fs::remove_all(path);
-    puts("PASS: title-only storage, permission repair, two caches, settings, private account files and link rejection");
+    puts("PASS: title-only storage, permission repair, selective cleanup, malformed cache rejection, settings, private account files and link rejection");
 }

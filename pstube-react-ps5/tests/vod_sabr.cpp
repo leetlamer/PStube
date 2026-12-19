@@ -22,6 +22,7 @@ static bool ytFetch(const smarttube::Request& request,std::string&,Log,std::atom
     assert(requests.size()<replies.size());
     const auto& reply=replies[requests.size()];
     requests.push_back(request.body);*status=200;
+    if(reply=="403"){*status=403;return false;}
     for(char c:reply)if(write(&c,1,1,opaque)!=1)return false;
     return true;
 }
@@ -86,7 +87,16 @@ int main(int argc,char** argv){
         requests.clear();replies={bad};uint64_t wire=0;VodSabrInput reader;
         assert(reader.open(offer,false,0,scratch,sizeof(scratch),quiet));
         assert(VodSabrInput::read(&reader,out,sizeof(out),stop,wire)<0 && requests.size()==1);
+        assert(!reader.startDenied);
         stop=true;assert(VodSabrInput::read(&reader,out,sizeof(out),stop,wire)==AVERROR_EXIT);stop=false;
+    }
+    for(bool audio:{false,true}){
+        requests.clear();replies={"403"};
+        uint64_t wire=0;
+        VodSabrInput reader;
+        assert(reader.open(offer,audio,0,scratch,sizeof(scratch),quiet));
+        assert(VodSabrInput::read(&reader,out,sizeof(out),stop,wire)<0);
+        assert(reader.startDenied==!audio && !wire);
     }
     if(argc==5){
         bool audio=std::string(argv[1])=="audio";unsigned itag=audio?140:247;

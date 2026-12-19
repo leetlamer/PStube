@@ -34,4 +34,26 @@ int main(){
     assert(cursor.position==89500000);
     cursor.move(false,true,true);
     assert(cursor.position==29500000);
+
+    auto board=probe::SeekStoryboard::parse("https://i.ytimg.com/sb/test/$M.jpg|160#90#10#2#2#1000#M#abc");
+    assert(board.valid() && adjacentPreview(board,board.at(0),false,10000000).empty());
+    assert(adjacentPreview(board,board.at(3.9),true,10000000)==board.at(4).url);
+    assert(adjacentPreview(board,board.at(8),false,10000000)==board.at(4).url);
+    assert(adjacentPreview(board,board.at(9),true,10000000).empty());
+    assert(adjacentPreview(board,board.at(4),true,8000000).empty());
+    board.count=0;
+    assert(adjacentPreview(board,board.at(4),true,0).empty());
+    PreviewCache cache;
+    auto decode=[](){return std::make_shared<smarttube::Image>();};
+    for(auto key:{"a","b","c","d"})assert(cache.load(key,decode));
+    assert(cache.use("a") && !cache.use("missing") && cache.size()==4);
+    assert(cache.load("e",[&](){assert(cache.size()==3);return decode();}));
+    assert(cache.contains("a") && !cache.contains("b") && cache.size()==4);
+    unsigned calls=0;
+    assert(cache.load("a",[&](){++calls;return decode();}) && !calls);
+    assert(!cache.load("bad",[](){return std::shared_ptr<smarttube::Image>{};}));
+    assert(!cache.contains("bad") && cache.contains("a"));
+    cache.clear();
+    assert(!cache.size());
+    puts("PASS: directional preview bounds, four-sheet LRU reuse, eviction before allocation and failed decode");
 }

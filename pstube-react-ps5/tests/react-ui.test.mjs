@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {performance} from 'node:perf_hooks';
-const source=fs.readFileSync(new URL('../build/release-2.1.1/ui.js',import.meta.url),'utf8');
+const source=fs.readFileSync(new URL('../build/release-2.2.0/ui.js',import.meta.url),'utf8');
 const base={menuItems:[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15],count:1000,shorts:false,
   shelves:[],channelCount:0,channelList:false,selected:0,vertical:0,expand:0,menu:0,sidebar:false,
   channelCursor:0,channelOffset:0,channelFocus:false,settings:false,group:-1,setting:0,options:[]};
@@ -50,8 +50,8 @@ for(const expand of [0,.25,.75,1]){
 render({settings:true});assert.ok(labels().includes('Playback'));assert.ok(labels().includes('Network'));assert.equal(images().length,0);
 render({settings:true,group:0,setting:1,options:['Resolution','Video buffer: Medium','Back']});assert.ok(labels().includes('Video buffer: Medium'));assert.ok(!labels().includes('DeArrow'));
 render({settings:true,group:-1});
-assert.deepEqual(labels().filter(x=>['Playback','SponsorBlock','DeArrow','Accounts','Network','Diagnostics'].includes(x)),
-  ['Playback','SponsorBlock','DeArrow','Accounts','Network']);
+assert.deepEqual(labels().filter(x=>['Playback','SponsorBlock','DeArrow','Accounts','Network','Storage','Diagnostics'].includes(x)),
+  ['Playback','SponsorBlock','DeArrow','Accounts','Network','Storage']);
 const mixed=[[0,12,0,false],[12,16,10,true],[28,20,0,false]];
 render({shelves:mixed,selected:25,vertical:1});
 const short=images().find(r=>r[6]===25);

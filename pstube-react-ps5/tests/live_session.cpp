@@ -119,5 +119,27 @@ int main(){
     until([&]{job.poll(photo,show);return shown==1;});
     job.poll(photo,show);
     assert(fetches==2 && shown==1);
+    job.finish();
+    unsigned applied=0;
+    auto getRatings=[](smarttube::Video& video,Log,std::atomic<bool>* cancel){
+        assert(!cancel->load() && video.id=="abcdefghijk");
+        video.dislikes="~21";
+        return true;
+    };
+    auto apply=[&](const auto& counts){assert(counts.dislikes=="~21");++applied;};
+    job.poll("",show,"abcdefghijk",getRatings,apply);
+    until([&]{job.poll("",show,"abcdefghijk",getRatings,apply);return applied==1;});
+    job.finish();
+    releasePhoto=false;
+    job.poll(photo,show,"abcdefghijk",getRatings,apply);
+    until([&]{return fetches==3;});
+    job.finish();
+    assert(applied==1 && shown==1);
+    releasePhoto=true;
+    job.poll(photo,show,"abcdefghijk",getRatings,apply);
+    until([&]{job.poll(photo,show,"abcdefghijk",getRatings,apply);return applied==2;});
+    assert(shown==2);
+    job.finish();
+    puts("PASS: optional ratings without artwork, combined fetch and cancellation");
     puts("PASS: playback account refresh, explicit guest selection, deferred artwork, cancellation and one publication");
 }

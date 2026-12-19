@@ -13,7 +13,8 @@ int main(){
     smarttube::appendStreamPage(videos,rows,parser.videos,parser.shelves,SIZE_MAX,"");
     assert(rows.size()==3 && rows[0].portrait && rows[1].portrait && !rows[2].portrait);
     smarttube::Shelf named{"Shorts",0,1,0};smarttube::classifyShelf(named,videos);assert(named.portrait);
-    for(unsigned i=0;i<5;i++)for(int direction:{-1,0,1})assert(pstube_native::moveSettingsCard(i,direction)<5);
-    assert(pstube_native::moveSettingsCard(2,1)==4 && pstube_native::moveSettingsCard(4,0)==4);
-    assert(pstube_native::moveSettingsCard(3,1)==1 && pstube_native::moveSettingsCard(4,1)==0);
+    for(unsigned i=0;i<6;i++)for(int direction:{-1,0,1})assert(pstube_native::moveSettingsCard(i,direction)<6);
+    assert(pstube_native::moveSettingsCard(2,1)==4 && pstube_native::moveSettingsCard(4,0)==5);
+    assert(pstube_native::moveSettingsCard(3,1)==5 && pstube_native::moveSettingsCard(4,1)==0);
+    assert(pstube_native::moveSettingsCard(5,0)==4 && pstube_native::moveSettingsCard(5,1)==1);
 }
