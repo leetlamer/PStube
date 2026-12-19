@@ -1,3 +1,4 @@
+#include "bounded_file.h"
 #include "app_storage.h"
 #include "oauth.h"
 #include "tv_oauth.h"
@@ -10,9 +11,7 @@
 namespace smarttube {
 namespace {
 bool readJson(const char* path,Json& json,std::string* why=nullptr) {
-    FILE* f=appStorage::readFile(path);if(!f) {if(why) *why=errno==ENOENT?"Configuration file is missing":"Configuration file could not be opened";return false;}std::string s;char b[1024];size_t n;
-    while((n=fread(b,1,sizeof(b),f)) && s.size()+n<=16384) s.append(b,n);
-    bool ok=feof(f) && !ferror(f);fclose(f);std::string error;
+    FILE* f=appStorage::readFile(path);if(!f) {if(why) *why=errno==ENOENT?"Configuration file is missing":"Configuration file could not be opened";return false;}std::string s;bool ok=readBoundedFile(f,s,16384);fclose(f);std::string error;
     if(s.compare(0,3,"\xef\xbb\xbf")==0) s.erase(0,3);
     if(!ok) {if(why) *why="Configuration file is too large or unreadable";return false;}
     if(!parseJson(s,json,error)) {if(why) *why="Configuration file contains invalid JSON";return false;}return true;

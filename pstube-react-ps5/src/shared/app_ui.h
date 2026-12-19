@@ -43,6 +43,7 @@ private:
     struct Impl;Impl* impl_;
     int originX_=0,originY_=0;cube::Surface surface_{};Rect clip_{0,0,8192,8192};
 };
+void drawVideoInformation(Canvas&,const Video&,const std::string& description,const Image* avatar,unsigned& scroll);
 enum Menu {Home=0,Search,Subscriptions,Channels,AccountHistory,Playlists,Liked,Music,Gaming,Live,News,Shorts,Favorites,LocalHistory,Settings,Quit};
 void drawPlaybackCheck(Canvas&,const Video&,const std::string& reason,const std::string& signedInIssue,bool linked,ViewerCheck check,bool authenticated,bool hasNext=false,int countdown=0,bool recognizedLogin=false,const std::string& browserStatus={},int retryWait=0);
 constexpr int MenuCount=16;

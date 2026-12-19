@@ -1,3 +1,4 @@
+#include "bounded_file.h"
 #include "app_storage.h"
 #include "app_state.h"
 #include <algorithm>
@@ -32,9 +33,7 @@ int PlaybackQuality::observe(int sourceHeight,unsigned sourceFps,unsigned delive
 }
 bool Library::load(const char* path) {
     FILE* f=appStorage::readFile(path);if(!f) return false;
-    std::string bytes;char buffer[4096];size_t n;
-    while((n=fread(buffer,1,sizeof(buffer),f))!=0 && bytes.size()+n<=128*1024) bytes.append(buffer,n);
-    const bool ok=feof(f) && !ferror(f);fclose(f);
+    std::string bytes;const bool ok=readBoundedFile(f,bytes,128*1024);fclose(f);
     Json document;std::string error;if(!ok || !parseJson(bytes,document,error) || document.type!=Json::Object) return false;
     Library next;readList(document.get("favorites"),next.favorites);readList(document.get("history"),next.history);
     // Ignore legacy saved searches so each launch starts with an empty Home.

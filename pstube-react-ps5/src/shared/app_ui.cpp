@@ -1,3 +1,5 @@
+#include "font_compat.h"
+#include "bounded_file.h"
 #include "photo_sampling.h"
 #include "../card_progress.h"
 #include "app_ui.h"
@@ -38,7 +40,7 @@ unsigned codepoint(const std::string& text,size_t& p) {
     if((ch&0xe0)==0xc0) {count=1;value=ch&31;}else if((ch&0xf0)==0xe0) {count=2;value=ch&15;}else if((ch&0xf8)==0xf0) {count=3;value=ch&7;}else return '?';
     if(text.size()-p<count) {p=text.size();return '?';}
     for(unsigned i=0;i<count;++i) {const unsigned next=(uint8_t)text[p++];if((next&0xc0)!=0x80) return '?';value=(value<<6)|(next&63);}
-    if(value>0x10ffff || (value>=0xd800 && value<=0xdfff)) return '?';return value;
+    if((count==1 && value<128) || (count==2 && value<2048) || (count==3 && value<65536) || value>0x10ffff || (value>=0xd800 && value<=0xdfff)) return '?';return value;
 }
 std::string timeText(uint64_t ms) {char b[32];snprintf(b,sizeof(b),"%u:%02u",(unsigned)(ms/60000),(unsigned)(ms/1000%60));return b;}
 }
@@ -52,7 +54,7 @@ struct Canvas::Impl {
         auto* face=&font;
         if(!stbtt_FindGlyphIndex(face,int(cp))){
             if(symbolsLoaded && stbtt_FindGlyphIndex(&symbols,int(cp)))face=&symbols;
-            else cp='?';
+            else cp=compatibleGlyph(cp);
         }
         const uint64_t key=((uint64_t)size<<32)|cp;
         auto found=glyphs.find(key);if(found!=glyphs.end()) return found->second;
@@ -74,9 +76,8 @@ bool Canvas::loadSymbolFont(const unsigned char* bytes){
 void Canvas::releaseTextCaches(){impl_->glyphs.clear();impl_->marqueeRuns.clear();}
 bool Canvas::loadFont(const char* path) {
     impl_->debugValid=false;impl_->playerKey.clear();impl_->glyphs.clear();impl_->marqueeRuns.clear();
-    FILE* f=fopen(path,"rb");if(!f) return false;char bytes[4096];size_t count;impl_->bytes.clear();
-    while((count=fread(bytes,1,sizeof(bytes),f)) && impl_->bytes.size()+count<=1024*1024) impl_->bytes.insert(impl_->bytes.end(),bytes,bytes+count);
-    const bool valid=feof(f) && !ferror(f);fclose(f);
+    FILE* f=fopen(path,"rb");if(!f) return false;impl_->bytes.clear();
+    const bool valid=readBoundedFile(f,impl_->bytes,1024*1024);fclose(f);
     impl_->loaded=valid && !impl_->bytes.empty() && stbtt_InitFont(&impl_->font,impl_->bytes.data(),0);return impl_->loaded;
 }
 bool Canvas::loadFontMemory(const unsigned char* bytes,size_t count){
@@ -134,6 +135,151 @@ void Canvas::text(const std::string& value,int x,int y,int size,uint32_t color,i
         x+=glyph.advance;
     }
 }
+namespace {
+// Text widths use the same glyph advances as Canvas::text. Retain paragraph
+// breaks and use character boundaries only for words wider than the panel.
+std::vector<std::string> panelLines(Canvas& canvas,const std::string& value,int size,int width,
+                                    unsigned maximum=0){
+    std::vector<std::string> lines;
+    std::string line;
+    int used=0;
+    const int space=canvas.glyphAdvance(' ',size);
+    auto flush=[&](){
+        while(!line.empty() && line.back()==' ')line.pop_back();
+        lines.push_back(std::move(line));
+        line.clear();
+        used=0;
+    };
+    for(size_t at=0;at<value.size();){
+        if(value[at]=='\n'){
+            ++at;
+            if(!line.empty() || (!lines.empty() && !lines.back().empty()))flush();
+            continue;
+        }
+        if(static_cast<unsigned char>(value[at])<=32){++at;continue;}
+        const size_t start=at;
+        int word=0;
+        while(at<value.size() && static_cast<unsigned char>(value[at])>32){
+            unsigned cp=codepoint(value,at);
+            if(cp!=0xfe0e && cp!=0xfe0f)word+=canvas.glyphAdvance(cp,size);
+        }
+        if(used && used+space+word>width)flush();
+        if(used){line+=' ';used+=space;}
+        if(word<=width){
+            line.append(value,start,at-start);
+            used+=word;
+        }else{
+            for(size_t pos=start;pos<at;){
+                const auto first=pos;
+                unsigned cp=codepoint(value,pos);
+                int advance=(cp==0xfe0e || cp==0xfe0f)?0:canvas.glyphAdvance(cp,size);
+                if(used && used+advance>width)flush();
+                line.append(value,first,pos-first);
+                used+=advance;
+            }
+        }
+    }
+    if(!line.empty())flush();
+    while(!lines.empty() && lines.back().empty())lines.pop_back();
+    if(maximum && lines.size()>maximum){
+        lines.resize(maximum);
+        auto& last=lines.back();
+        int remaining=width-canvas.glyphAdvance(0x2026,size);
+        size_t end=0;
+        while(end<last.size()){
+            auto next=end;
+            remaining-=canvas.glyphAdvance(codepoint(last,next),size);
+            if(remaining<0)break;
+            end=next;
+        }
+        last.resize(end);
+        while(!last.empty() && last.back()==' ')last.pop_back();
+        last+="…";
+    }
+    return lines;
+}
+std::string panelCount(std::string value,const char* unit){
+    if(value.empty() || value.find_first_not_of("0123456789")!=std::string::npos)return value;
+    for(size_t i=value.size();i>3;i-=3)value.insert(i-3,",");
+    return value+unit;
+}
+}
+
+void drawVideoInformation(Canvas& canvas,const Video& video,const std::string& description,
+                          const Image* avatar,unsigned& scroll){
+    constexpr int left=1278,width=604;
+    constexpr uint32_t panel=0xff101821,primary=0xfff2f6fa,secondary=0xffadc1d5;
+    constexpr uint32_t accent=0xff78beff,divider=0xff2b3b4d;
+    canvas.rect(1240,0,680,1080,panel);
+    canvas.rect(1240,0,1,1080,divider);
+    canvas.icon("action_info",{left,37,32,32},accent);
+    canvas.text("Video information",left+44,33,26,accent,width-44);
+    int y=94;
+    const auto title=panelLines(canvas,video.title.empty()?"Untitled video":video.title,36,width,3);
+    for(const auto& row:title){
+        canvas.text(row,left,y,36,primary,width);
+        y+=45;
+    }
+    y+=14;
+    const auto views=panelCount(video.views," views");
+    auto details=views;
+    if(!video.published.empty())details+=(details.empty()?"":"   ·   ")+video.published;
+    if(!details.empty()){
+        for(const auto& row:panelLines(canvas,details,23,width,2)){
+            canvas.text(row,left,y,23,secondary,width);
+            y+=32;
+        }
+        y+=8;
+    }
+    if(!video.channel.empty() || !video.subscribers.empty()){
+        y+=19;
+        if(avatar && avatar->data())canvas.roundedImage(*avatar,{left,y,68,68},34,panel);
+        else{
+            canvas.roundedRect({left,y,68,68},34,0xff22384e);
+            canvas.icon("action_channel",{left+15,y+15,38,38},accent);
+        }
+        auto subs=panelCount(video.subscribers," subscribers");
+        const auto name=panelLines(canvas,video.channel,27,width-88,1);
+        if(!name.empty())canvas.text(name.front(),left+88,y+(subs.empty()?14:0),27,primary,width-88);
+        if(!subs.empty())canvas.text(subs,left+88,y+(name.empty()?16:36),22,secondary,width-88);
+        y+=85;
+    }
+    if(!video.likes.empty() || !video.dislikes.empty()){
+        y+=9;
+        int x=left;
+        auto rating=[&](const char* icon,const std::string& value){
+            if(value.empty())return;
+            canvas.icon(icon,{x,y+2,30,30},secondary);
+            canvas.text(panelCount(value,""),x+42,y,24,primary,245);
+            x+=width/2;
+        };
+        rating("lb_ic_thumb_up",video.likes);
+        rating("lb_ic_thumb_down",video.dislikes);
+        y+=46;
+    }
+    canvas.rect(left,y+16,width,1,divider);
+    canvas.text("Description",left,y+42,28,primary,width);
+    y+=98;
+    constexpr int step=36;
+    const auto capacity=unsigned((984-y)/step);
+    const auto lines=panelLines(canvas,description,25,width-20);
+    const unsigned total=static_cast<unsigned>(lines.size());
+    const unsigned limit=total>capacity?total-capacity:0;
+    scroll=std::min(scroll,limit);
+    if(!total)canvas.text("No description available",left,y,25,secondary,width);
+    for(unsigned i=0;i<capacity && i+scroll<total;++i)
+        canvas.text(lines[i+scroll],left,y+int(i)*step,25,0xffd2deeb,width-20);
+    if(limit){
+        const int track=step*int(capacity)-6;
+        const int thumb=std::max(34,track*int(capacity)/int(total));
+        canvas.roundedRect({1883,y+5,5,track},2,divider);
+        canvas.roundedRect({1883,y+5+int(scroll)*(track-thumb)/int(limit),5,thumb},2,accent);
+    }
+    canvas.rect(left,994,width,1,divider);
+    if(limit)canvas.text("Up / Down to scroll",left,1017,22,secondary,378);
+    canvas.text("Circle to close",left+(limit?442:0),1017,22,secondary,162);
+}
+
 unsigned Canvas::loadIcons() {
     impl_->icons.clear();
     for(const auto& asset:embeddedIcons) {int w=0,h=0,n=0;if(!stbi_info_from_memory(asset.data,(int)asset.size,&w,&h,&n) || w<1 || h<1 || w>512 || h>512) continue;auto* data=stbi_load_from_memory(asset.data,(int)asset.size,&w,&h,&n,4);if(!data) continue;
