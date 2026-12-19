@@ -26,41 +26,55 @@ inline bool readChannelArtwork(const std::string& url,std::string& bytes,Log log
     return false;
 }
 
-// Only compressed public artwork crosses threads. The playback owner decodes
-// and publishes the image while its controls are visible.
+// One cancellable worker services both optional requests in sequence. It owns
+// only a public image URL and a video ID. The playback thread publishes results.
 class LiveChannelArtwork {
+    using Metrics=bool(*)(smarttube::Video&,Log,std::atomic<bool>*);
     std::string url,bytes;
+    smarttube::Video ratings;
+    Metrics metrics=nullptr;
     Log log;
     pthread_t worker{};
     std::atomic<bool> done{false},cancel{false};
-    bool running=false,cached=false;
+    bool attempted=false,running=false,cached=false;
     static void* load(void* opaque){
         auto& self=*static_cast<LiveChannelArtwork*>(opaque);
-        self.cached=readChannelArtwork(self.url,self.bytes,self.log,&self.cancel);
+        if(!self.url.empty())self.cached=readChannelArtwork(self.url,self.bytes,self.log,&self.cancel);
+        if(self.metrics && !self.cancel.load())self.metrics(self.ratings,self.log,&self.cancel);
         self.done=true;
         return nullptr;
     }
 public:
     explicit LiveChannelArtwork(Log trace):log(trace){}
-    template<class Publish> void poll(const std::string& source,Publish publish){
+    template<class Publish,class Counts>
+    void poll(const std::string& source,Publish publish,const std::string& id,Metrics fetch,Counts counts){
         if(running && done.load()){
             pthread_join(worker,nullptr);
             running=false;
-            if(!bytes.empty() && channelArtworkUrl(source)==url)publish(url,bytes,cached);
+            if(!cancel && ratings.id==id){
+                if(!bytes.empty() && channelArtworkUrl(source)==url)publish(url,bytes,cached);
+                if(metrics)counts(ratings);
+            }
             std::string{}.swap(bytes);
         }
-        if(running || !url.empty())return;
+        if(attempted)return;
         url=channelArtworkUrl(source);
-        if(url.empty())return;
+        if(url.empty() && !fetch)return;
+        attempted=true;
+        ratings.id=id;
+        metrics=fetch;
         auto* attributes=nativeWorkerAttributes.get();
         running=attributes && pthread_create(&worker,attributes,load,this)==0;
-        log("native_live_channel_artwork started=%d controls_visible=1",running);
+        log("native_deferred_details started=%d artwork=%d ratings=%d",running,!url.empty(),metrics!=nullptr);
+    }
+    template<class Publish> void poll(const std::string& source,Publish publish){
+        poll(source,publish,{},nullptr,[](const auto&){});
     }
     void finish(){
         cancel=true;
         if(running)pthread_join(worker,nullptr);
-        running=false;url.clear();std::string{}.swap(bytes);
-        done=false;cancel=false;
+        running=false;attempted=false;cached=false;url.clear();std::string{}.swap(bytes);
+        ratings={};metrics=nullptr;done=false;cancel=false;
     }
     ~LiveChannelArtwork(){finish();}
 };

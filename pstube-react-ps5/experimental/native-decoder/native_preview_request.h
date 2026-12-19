@@ -16,7 +16,7 @@ public:
     bool start(const smarttube::Request& value,bool info){finish();request=value;url=value.url;metadata=info;body.clear();ok=false;completed=false;document=StoryboardDocument{};
         easy=curl_easy_init();multi=curl_multi_init();if(!easy || !multi){release();return false;}console_curl_setup(easy);
         bool configured=true;auto option=[&](CURLoption key,auto value){configured=(curl_easy_setopt(easy,key,value)==CURLE_OK) && configured;};
-        option(CURLOPT_URL,request.url.c_str());option(CURLOPT_USERAGENT,request.userAgent.c_str());option(CURLOPT_CAINFO,"/app0/fixtures/pstube-ca.pem");configured=nativeTrust(easy)==CURLE_OK && configured;
+        option(CURLOPT_URL,request.url.c_str());option(CURLOPT_USERAGENT,request.userAgent.c_str());option(CURLOPT_CAINFO,"/app0/fixtures/pstube-ca.pem");configured=nativeAccountFullTrust(easy)==CURLE_OK && configured;
         option(CURLOPT_SSL_VERIFYPEER,1L);option(CURLOPT_SSL_VERIFYHOST,2L);option(CURLOPT_PROTOCOLS_STR,"https");option(CURLOPT_FOLLOWLOCATION,0L);option(CURLOPT_PROXY,"");option(CURLOPT_NOSIGNAL,1L);option(CURLOPT_CONNECTTIMEOUT,3L);option(CURLOPT_TIMEOUT,4L);
         option(CURLOPT_WRITEFUNCTION,write);option(CURLOPT_WRITEDATA,this);option(CURLOPT_FAILONERROR,1L);
         auto append=[&](const std::string& text){auto* next=curl_slist_append(headers,text.c_str());if(!next)configured=false;else headers=next;};

@@ -195,9 +195,13 @@ int main(int argc,char** argv) {
 #else
     bool decode=true;
     for(int i=1;i<argc;++i) if(strcmp(argv[i],"--decode")==0) decode=true;
-    logFile=appStorage::writeFile(PSTUBE_LOGS "/pstube-v2.1.1.log");
-    note("PStube 2.1.1 launch storage_ready=%d",storageReady);
-    if(!logFile) note("log_open_failed errno=%d continuing_with_kernel_log=1",errno);
+    logFile=appStorage::startLog(PSTUBE_LOGS "/pstube-v2.2.0.log",
+        PSTUBE_LOGS "/pstube-v2.2.0.previous.log");
+    const int rotationError=logFile?0:errno;
+    if(!logFile)logFile=appStorage::writeFile(PSTUBE_LOGS "/pstube-v2.2.0.fallback.log");
+    const int logError=logFile?0:errno;
+    note("PStube 2.2.0 launch storage_ready=%d rotation_errno=%d",storageReady,rotationError);
+    if(!logFile) note("log_open_failed errno=%d continuing_with_kernel_log=1",logError);
     note("PStube Native Probe 1.08 process=registered_native_title mode=picture software_fallback=0");
     int user=-1;int init=sceUserServiceInitialize(nullptr);int status=sceUserServiceGetInitialUser(&user);
     note("real_user_session rc=0x%08x init=0x%08x present=%d",(unsigned)status,(unsigned)init,status==0 && user>=0);
@@ -329,6 +333,13 @@ int main(int argc,char** argv) {
 #endif
     }
 #ifdef PSTUBE_NATIVE_ALLOC_AUDIT
+#ifdef PSTUBE_NATIVE_BETA_UI
+    note("native_cache_hits images=%u metadata=%u image_open_errors=%u",
+         pstube_native::imageReads.hits.load(),pstube_native::metadataReads.hits.load(),pstube_native::imageReads.openErrors.load());
+    note("native_cache_reads image_max_bytes=%u image_invalid=%u metadata_max_bytes=%u metadata_invalid=%u",
+         pstube_native::imageReads.largest.load(),pstube_native::imageReads.invalid.load(),
+         pstube_native::metadataReads.largest.load(),pstube_native::metadataReads.invalid.load());
+#endif
     note("native_process_media_pool_limits records=%zu bytes=%zu record_exhausted=%u space_exhausted=%u",pstube_native::LiveAllocationPool::RecordCapacity,pstube_native::liveAllocationPool.capacity(),pstube_native::liveAllocationPool.recordExhausted,pstube_native::liveAllocationPool.spaceExhausted);
     note("native_process_media_pool_usage live=%u peak=%u recovered=%u invalid=%u",pstube_native::liveAllocationPool.live,pstube_native::liveAllocationPool.peak,pstube_native::liveAllocationPool.recoveries,pstube_native::liveAllocationPool.invalid);
 #endif

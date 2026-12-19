@@ -13,7 +13,8 @@ class VideoPacketStream {
     struct Entry{size_t bytes=0,offset=0,charge=0;int64_t pts=-1;uint64_t hash=0;};
     std::unique_ptr<Entry[]> entries;
     int64_t windowUs=0;
-    bool producerBlocked=false,reported=false;
+    bool producerBlocked=false,reported=false,deniedTail=false;
+    bool drainDenial=false,cleanEof=false;
     bool fullWindow(int64_t pts) const {
         if (!windowUs || !count || entries[head].pts<0 || pts<entries[head].pts) return false;
         return pts-entries[head].pts >= windowUs;
@@ -21,12 +22,27 @@ class VideoPacketStream {
     static void* entry(void* opaque){static_cast<VideoPacketStream*>(opaque)->work();return nullptr;}
     void work(){bool ok=true;for(;;){pthread_mutex_lock(&mutex);bool stop=stopped;pthread_mutex_unlock(&mutex);if(stop)break;
         if(MediaSerializeAudioParser){++MediaParserWaiters;pthread_mutex_lock(&MediaAudioParserMutex);--MediaParserWaiters;}if(MediaSerializeVideoAudio)pthread_mutex_lock(&MediaVideoAudioMutex);int rc=av_read_frame(format,packet);if(MediaSerializeVideoAudio)pthread_mutex_unlock(&MediaVideoAudioMutex);if(MediaSerializeAudioParser)pthread_mutex_unlock(&MediaAudioParserMutex);
-        if(rc<0){log("video_stream_demux_end rc=%d eof=%d produced=%llu reader_healthy=%d",rc,rc==AVERROR_EOF,(unsigned long long)produced,reader.healthy());ok=rc==AVERROR_EOF;break;}if(packet->stream_index==track){int64_t pts=packet->pts==AV_NOPTS_VALUE?-1:av_rescale_q(packet->pts,format->streams[track]->time_base,AVRational{1,1000000});
+        // A demuxer can return a partial packet together with a transport error.
+        if(rc>=0 && drainDenial && reader.videoRangeDenied()){ok=false;break;}
+        if(rc<0){log("video_stream_demux_end rc=%d eof=%d produced=%llu reader_healthy=%d",rc,rc==AVERROR_EOF,(unsigned long long)produced,reader.healthy());ok=rc==AVERROR_EOF;cleanEof=ok && reader.healthy() && !reader.videoRangeDenied();break;}if(packet->stream_index==track){int64_t pts=packet->pts==AV_NOPTS_VALUE?-1:av_rescale_q(packet->pts,format->streams[track]->time_base,AVRational{1,1000000});
             ok=push(packet->data,packet->size,pts,true);}av_packet_unref(packet);if(!ok)break;}
-        av_packet_unref(packet);pthread_mutex_lock(&mutex);if(!stopped && !ok)failed=true;ended=true;pthread_cond_broadcast(&changed);pthread_mutex_unlock(&mutex);}
+        av_packet_unref(packet);
+        pthread_mutex_lock(&mutex);
+        // The failed range contributed no bytes. Already queued packets passed
+        // validation and retain their normal fingerprint and timestamp checks.
+        if(!stopped && drainDenial && reader.videoRangeDenied()){
+            deniedTail=count>0;
+            failed=!deniedTail;
+            log("vod_denied_tail queued=%u",count);
+        }else if(!stopped && !ok)failed=true;
+        ended=true;
+        pthread_cond_broadcast(&changed);
+        pthread_mutex_unlock(&mutex);
+    }
 public:
     VideoPacketStream(DecoderApi& a,Log l,HttpRangeReader& r,AVFormatContext* f,AVPacket* p,int t,uint64_t (*timer)()=nullptr):clockUs(timer),api(a),log(l),reader(r),format(f),packet(p),track(t){}
     bool configureBuffer(unsigned packets,size_t packetBytes,size_t maximumPacket=0){if(running || memory.address || packets<16 || packets>Slots || packetBytes<1024u*1024 || packetBytes>8u*1024*1024 || (maximumPacket && (maximumPacket<packetBytes || maximumPacket>8u*1024*1024)))return false;capacity=packets;budgetBytes=packets*packetBytes;packetLimit=maximumPacket?maximumPacket:packetBytes;return true;}
+    void allowDeniedTail(){if(!running)drainDenial=true;}
     bool configurePlayback(const NativeBufferProfile& profile,unsigned fps) {
         if(running || memory.address || fps<1 || fps>120)return false;
         // Allow hidden VP9 packets in addition to the visible frames.
@@ -54,9 +70,12 @@ public:
         if(count>highwater)highwater=count;pthread_cond_broadcast(&changed);pthread_mutex_unlock(&mutex);return true;}
     bool start(){const auto* attr=nativeWorkerAttributes.get();int rc=attr?pthread_create(&thread,attr,entry,this):ENOMEM;running=!rc;log("video_stream_producer_start rc=%d",rc);return running;}
     bool front(const uint8_t*& bytes,size_t& size,int64_t& pts){pthread_mutex_lock(&mutex);uint64_t begin=clockUs?clockUs():0;bool waited=!count;while(!count && !ended && !stopped)pthread_cond_wait(&changed,&mutex);if(waited && clockUs){uint64_t us=clockUs()-begin;++frontWaits;frontWaitUs+=us;if(us>maxFrontWaitUs)maxFrontWaitUs=us;}
+        if(deniedTail && !count && !stopped)failed=true;
         bool ok=count && !failed && !stopped;if(ok){bytes=static_cast<const uint8_t*>(memory.address)+entries[head].offset;size=entries[head].bytes;pts=entries[head].pts;uint64_t actual=fingerprint(bytes,size);if(actual!=entries[head].hash){log("video_stream_integrity_error consumed=%llu expected=%016llx actual=%016llx",(unsigned long long)consumed,(unsigned long long)entries[head].hash,(unsigned long long)actual);failed=true;ok=false;}}pthread_mutex_unlock(&mutex);return ok;}
     void pop(){pthread_mutex_lock(&mutex);if(count){usedBytes-=entries[head].charge;head=(head+1)%capacity;--count;++consumed;if(!count){tailOffset=0;usedBytes=0;}}pthread_cond_broadcast(&changed);pthread_mutex_unlock(&mutex);}
-    bool cleanEnd(){pthread_mutex_lock(&mutex);bool ok=ended && !failed && !stopped && !count;pthread_mutex_unlock(&mutex);return ok;}
+    bool cleanEnd(){pthread_mutex_lock(&mutex);bool ok=ended && !failed && !stopped && !deniedTail && !count;pthread_mutex_unlock(&mutex);return ok;}
+    // Read only after the producer has joined.
+    bool reachedCleanEof()const{return !running && cleanEof;}
     bool finish(){pthread_mutex_lock(&mutex);stopped=true;pthread_cond_broadcast(&changed);pthread_mutex_unlock(&mutex);reader.cancel();if(running){pthread_join(thread,nullptr);running=false;}
         if(reported)return !failed;reported=true;log("video_stream_byte_usage peak=%zu limit=%zu packet_limit=%zu",peakBytes,memory.size,packetLimit);log("video_stream_result ok=%d produced=%llu consumed=%llu highwater=%u capacity=%u front_waits=%llu front_wait_us=%llu max_front_wait_us=%llu",!failed,(unsigned long long)produced,(unsigned long long)consumed,highwater,capacity,(unsigned long long)frontWaits,(unsigned long long)frontWaitUs,(unsigned long long)maxFrontWaitUs);return !failed;}
     bool close(){bool ok=true;if(memory.address){int rc=api.unmap(memory.address,memory.size);ok=!rc;memory.address=nullptr;}if(memory.offset>=0){int rc=api.releaseDirect(memory.offset,memory.size);ok=ok && !rc;memory.offset=-1;}return ok;}

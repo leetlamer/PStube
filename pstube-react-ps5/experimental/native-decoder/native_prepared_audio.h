@@ -26,9 +26,11 @@ struct YouTubeAudioResources {
     int track=-1;
     int openError=0;
     AudioIndexStats indexStats;
-    bool directMp4=false;
+    bool directMp4=false,packetReady=false;
+    uint64_t firstSample=0;
 
     int readPacket(){
+        if(packetReady){packetReady=false;return 0;}
         AudioIndexScope scope(directMp4?&indexStats:nullptr);
         return av_read_frame(format,packet);
     }
@@ -87,5 +89,39 @@ inline bool prepareAudioDecoder(std::unique_ptr<YouTubeAudioResources>& decoder,
     log("youtube_audio_open_retry reason=memory buffer=16384");
     decoder.reset(new YouTubeAudioResources);
     return decoder->open(reader,log,16384);
+}
+
+// For long direct AAC resumes, seek before starting either producer. Keep a
+// preroll for AAC overlap and resampling. The exact video anchor is known later.
+inline bool resumeLongAudio(std::unique_ptr<YouTubeAudioResources>& decoder,HttpRangeReader& reader,
+                            int64_t startUs,Log log){
+    if(startUs<60000000 || reader.isSegmented() || !decoder->directMp4 ||
+       decoder->format->nb_streams!=1 || decoder->codec->codec_id!=AV_CODEC_ID_AAC)return true;
+    auto* stream=decoder->format->streams[decoder->track];
+    if((stream->start_time!=0 && stream->start_time!=AV_NOPTS_VALUE) ||
+       stream->time_base.num<=0 || stream->time_base.den<=0)return true;
+    const int64_t before=av_rescale_q(startUs-2000000,AVRational{1,1000000},stream->time_base);
+    const int64_t target=av_rescale_q(startUs,AVRational{1,1000000},AVRational{1,48000});
+    if(before<=0 || target<=0)return true;
+    int rc;
+    {
+        AudioIndexScope scope(&decoder->indexStats);
+        rc=av_seek_frame(decoder->format,decoder->track,before,AVSEEK_FLAG_BACKWARD);
+    }
+    if(rc>=0)rc=decoder->readPacket();
+    const auto* packet=decoder->packet;
+    if(rc>=0 && packet->stream_index==decoder->track && packet->pts>=0){
+        const int64_t first=av_rescale_q(packet->pts,stream->time_base,AVRational{1,48000});
+        if(first>=target-20*48000 && first<=target-48000){
+            decoder->firstSample=uint64_t(first);
+            decoder->packetReady=true;
+            log("youtube_audio_resume first_frame=%lld preroll_frames=%lld",(long long)first,(long long)(target-first));
+            return true;
+        }
+    }
+    // A failed or inaccurate seek can leave the demuxer at any position.
+    log("youtube_audio_resume fallback=1 rc=%d",rc);
+    decoder.reset();
+    return reader.healthy() && reader.seek(0,SEEK_SET)==0 && prepareAudioDecoder(decoder,reader,log);
 }
 }

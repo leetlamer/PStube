@@ -3,6 +3,7 @@
 #include "native_comments.h"
 #include "../../src/content_services.h"
 #include <map>
+#include "native_preview_cache.h"
 #include "../../src/player_features.h"
 #include "../../src/seek_preview.h"
 #include "../../src/shared/app_ui.h"
@@ -25,7 +26,7 @@ inline std::map<std::string,smarttube::Video> NativeCardMetadata;
 inline void nativeApplyCardMetadata(const smarttube::Video& source,smarttube::Video& target){if(!source.channel.empty() && source.channel!="Channel")target.channel=source.channel;if(!source.views.empty())target.views=source.views;if(!source.published.empty())target.published=source.published;if(!source.likes.empty())target.likes=source.likes;if(!source.dislikes.empty())target.dislikes=source.dislikes;if(!source.subscribers.empty())target.subscribers=source.subscribers;}
 inline std::map<std::string,std::string> NativeBrandingTitles;
 inline probe::SeekStoryboard NativePreparedStoryboard;
-inline std::map<std::string,std::shared_ptr<smarttube::Image>> NativePreviewImages;
+inline PreviewCache NativePreviewImages;
 inline std::vector<probe::MuteRange> NativeSponsorSegments,NativeSponsorMarkers;
 inline bool NativeServiceMetadataTried=false,NativeSponsorFetched=false;
 inline bool NativeSponsorEnabled=false,NativeSponsorNotices=true;

@@ -77,11 +77,11 @@ inline TvPlayerConfig fetchTvPlayerConfig(Log log,std::atomic<bool>* cancel,CURL
 struct TvConfigCache {
     TvPlayerConfig config;
     time_t nextRefresh=0;
-    bool refresh(time_t now,Log log,CURLSH* reloadSession=nullptr,std::string* pageVisitor=nullptr){
+    bool refresh(time_t now,Log log,CURLSH* reloadSession=nullptr,std::string* pageVisitor=nullptr,std::atomic<bool>* cancel=nullptr){
         if(pageVisitor)pageVisitor->clear();
         if(!reloadSession && now<nextRefresh)return false;
         bool pageLoaded=false;
-        auto updated=fetchTvPlayerConfig(log,nullptr,reloadSession,&pageLoaded,pageVisitor,&config);
+        auto updated=fetchTvPlayerConfig(log,cancel,reloadSession,&pageLoaded,pageVisitor,&config);
         const bool complete=!updated.version.empty() && updated.timestamp;
         const bool changed=complete && (updated.version!=config.version || updated.timestamp!=config.timestamp ||
                                          updated.script!=config.script);

@@ -34,9 +34,16 @@ class NativeCatalogJob {
         bool ok=self.loadUploads(request);
         if(!ok && !self.cancel.load()){
             CatalogStream parser(self.log,1000,self.shelfMode,self.catalogKind);
+            if(self.subscriptions)parser.subscriptionFeed();
             bool fetched=ytFetch(request,unused,self.log,&self.cancel,CatalogStream::WireLimit,CatalogStream::write,&parser);
             bool complete=fetched && parser.finish() && !self.cancel.load();
             self.log("native_catalog_stream_result fetched=%d complete=%d bytes=%zu retained_max=%zu objects=%u oversized_objects=%u parse_failures=%u response_oversized=%d",fetched,complete,parser.received,parser.maxRetained,parser.objects,parser.oversizedObjects,parser.parseFailures,parser.exceeded);
+            if(self.subscriptions){
+                if(!complete){parser.videos.clear();parser.continuation.clear();}
+                size_t named=0;
+                for(const auto& card:parser.videos)if(!card.channel.empty())++named;
+                self.log("native_subscriptions cards=%zu named=%zu next_bytes=%zu",parser.videos.size(),named,parser.continuation.size());
+            }
             self.executed=request;self.continuation=parser.continuation;self.shelves=std::move(parser.shelves);self.videos=std::move(parser.videos);ok=complete;
         }
         if(self.videos.empty() && self.useCustom && self.custom.body.find("FEtopics_live")!=std::string::npos && !self.cancel.load()){
@@ -68,6 +75,7 @@ class NativeCatalogJob {
 public:
     std::atomic<bool> cancel{false},done{false};smarttube::Request executed;std::string continuation;
     smarttube::Request nextRequest(const std::string& token)const{auto next=executed;auto at=next.body.rfind('}');if(at!=std::string::npos)next.body.insert(at,",\"continuation\":"+smarttube::quoteJson(token));return next;}
+    bool subscriptions=false;
     bool success=false;std::vector<smarttube::Video> videos;std::vector<smarttube::Shelf> shelves;
     explicit NativeCatalogJob(Log logger,unsigned selectedCategory=0):log(logger),category(selectedCategory%3){}
     NativeCatalogJob(Log logger,const std::string& text):log(logger),category(0),query(text.substr(0,128)){}

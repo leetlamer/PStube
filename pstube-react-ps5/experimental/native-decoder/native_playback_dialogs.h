@@ -32,10 +32,22 @@ public:
     NativePlaybackDialogs(DecoderApi& decoder,NativePresenter& output,NativeControls& input,Log trace,uint64_t (*timer)()):api(decoder),presenter(output),controls(input),log(trace),clockUs(timer),liveArtwork(trace){}
     static void pollChannelArtwork(void* context){
         auto& self=*static_cast<NativePlaybackDialogs*>(context);
-        if(!NativeLiveMode || NativeChannelImage || NativeFeatures.channelIcon.empty())return;
-        self.liveArtwork.poll(NativeFeatures.channelIcon,[&](const auto& url,const auto& bytes,bool cached){
-            publishChannelArtwork(self.api,url,bytes,cached,self.log);
+        const bool artwork=!NativeChannelImage && !NativeFeatures.channelIcon.empty();
+        const bool ratings=!NativeLiveMode && NativeCommunityMetrics &&
+            (NativeFeatures.likes.empty() || NativeFeatures.dislikes.empty() || NativeFeatures.views.empty());
+        if(!artwork && !ratings)return;
+        static const std::string noPhoto;
+        self.liveArtwork.poll(artwork?NativeFeatures.channelIcon:noPhoto,[&](const auto&,const auto& bytes,bool cached){
+            const auto start=self.clockUs();
+            publishChannelArtwork(self.api,bytes,cached,self.log);
+            self.log("native_artwork_publish elapsed_us=%llu disk_write=0",(unsigned long long)(self.clockUs()-start));
             if(NativeChannelImage)NativeFeatureUiDirty=true;
+        },NativeFeaturesVideoId,ratings?nativeCommunityMetrics:nullptr,[&](const auto& counts){
+            if(NativeFeatures.likes.empty())NativeFeatures.likes=counts.likes;
+            if(NativeFeatures.dislikes.empty())NativeFeatures.dislikes=counts.dislikes;
+            if(NativeFeatures.views.empty())NativeFeatures.views=counts.views;
+            if(NativeLastVideoInfo.id==counts.id)NativeFeatures.apply(NativeLastVideoInfo);
+            NativeFeatureUiDirty=true;
         });
     }
     void finishChannelArtwork(){liveArtwork.finish();}
@@ -48,6 +60,8 @@ public:
         const bool paused=presenter.playerPaused();SeekCursor cursor(presenter.playerPosition(),presenter.playerDuration());cursor.move(forward,fast);
         auto storyboard=NativePreparedStoryboard;
         NativePreviewRequest request(log);std::string failedUrl,pendingUrl;uint64_t pendingSince=0;
+        bool ahead=forward,checkedNeighbor=false;
+        int64_t lastPosition=cursor.position;
         unsigned index=UINT32_MAX;std::string readyUrl;std::shared_ptr<smarttube::Image> image;
         auto storage=std::make_shared<DirectVideoRangeCache>(api,log);bool imageStorage=storage->open(524288);
         uint32_t previous=0;if(!controls.readMenu(previous))return -1;uint64_t now=clockUs(),lastDraw=0,heldSince=now,repeatAt=now+400000;uint32_t heldTrigger=previous&(PS5_PAD_BUTTON_L2|PS5_PAD_BUTTON_R2);int result=0;
@@ -68,23 +82,46 @@ public:
             if(trigger!=heldTrigger){heldTrigger=trigger;heldSince=now;repeatAt=now+400000;}
             if(trigger && now>=repeatAt){cursor.move((trigger&PS5_PAD_BUTTON_R2)!=0,true,now-heldSince>2000000);repeatAt=now+250000;}
             auto frame=storyboard.at(double(cursor.position)/1000000);
-            // Fetch only the settled cursor's sheet; cancel stale work on movement.
-            if(pendingUrl!=frame.url){request.finish();pendingUrl=frame.url;pendingSince=now;}
+            // Keep an in-flight prefetch when the cursor moves onto that sheet.
+            // A new foreground miss always takes priority over speculative work.
+            if(cursor.position!=lastPosition){
+                bool direction=cursor.position>lastPosition;
+                if(direction!=ahead){
+                    ahead=direction;checkedNeighbor=false;
+                    if(request.busy() && request.url!=frame.url)request.finish();
+                }
+                lastPosition=cursor.position;
+            }
+            if(pendingUrl!=frame.url){
+                if(request.busy() && request.url!=frame.url)request.finish();
+                pendingUrl=frame.url;pendingSince=now;checkedNeighbor=false;
+                log("native_seek_sheet hit=%d index=%u",NativePreviewImages.contains(frame.url),frame.index);
+            }
             request.pump();
             if(request.ready()){
-                if(request.ok){unsigned width=storyboard.width*storyboard.columns,height=storyboard.height*storyboard.rows;size_t words=size_t(width)*height;
-                    auto owner=std::make_shared<DirectVideoRangeCache>(api,log);
-                    auto sheet=words && words<=4096u*4096 && owner->open((words*4+0x3fff)&~size_t(0x3fff))?decodeNativeJpeg(request.body.data(),request.body.size(),log,static_cast<uint32_t*>(owner->memory.address),words,owner,{},width,height,false,100,true):nullptr;
-                    if(sheet){while(NativePreviewImages.size()>=4)NativePreviewImages.erase(NativePreviewImages.begin());NativePreviewImages[request.url]=std::move(sheet);}else failedUrl=request.url;
-                }else failedUrl=request.url;request.joinReady();
+                bool loaded=request.ok && cachePreviewSheet(api,log,storyboard,request.url,request.body);
+                bool foreground=request.url==frame.url;
+                if(!loaded && foreground)failedUrl=request.url;
+                log("native_seek_sheet_result foreground=%d ok=%d sheets=%zu",foreground,loaded,NativePreviewImages.size());
+                request.joinReady();
             }
-            if(storyboard.valid() && !frame.url.empty() && !NativePreviewImages.count(frame.url) && failedUrl!=frame.url && !request.busy() && now-pendingSince>=150000){
-                smarttube::Request fetch;fetch.httpGet=true;fetch.url=frame.url;fetch.accept="image/jpeg";fetch.userAgent="PStube PS5";if(!request.start(fetch,false))failedUrl=frame.url;
+            auto sheet=NativePreviewImages.use(frame.url);
+            if(!frame.url.empty() && !request.busy() && now-pendingSince>=150000){
+                std::string next;
+                if(!sheet && failedUrl!=frame.url)next=frame.url;
+                else if(sheet && !checkedNeighbor){
+                    checkedNeighbor=true;
+                    auto adjacent=adjacentPreview(storyboard,frame,ahead,cursor.duration);
+                    if(!NativePreviewImages.contains(adjacent))next=std::move(adjacent);
+                }
+                if(!next.empty()){
+                    smarttube::Request fetch;fetch.httpGet=true;fetch.url=next;fetch.accept="image/jpeg";fetch.userAgent="PStube PS5";
+                    if(!request.start(fetch,false) && next==frame.url)failedUrl=frame.url;
+                }
             }
-            auto found=NativePreviewImages.find(frame.url);
-            if(found!=NativePreviewImages.end() && (readyUrl!=frame.url || index!=frame.index)){
-                image.reset();if(imageStorage){const auto& sheet=*found->second;auto crop=frame.crop;
-                    auto* pixels=static_cast<uint32_t*>(storage->memory.address);if(nativePreviewPixels(sheet,crop,pixels,480*270)){
+            if(sheet && (readyUrl!=frame.url || index!=frame.index)){
+                image.reset();if(imageStorage){auto crop=frame.crop;
+                    auto* pixels=static_cast<uint32_t*>(storage->memory.address);if(nativePreviewPixels(*sheet,crop,pixels,480*270)){
                         image=std::make_shared<smarttube::Image>();image->width=480;image->height=270;image->externalPixels=pixels;image->externalCount=480*270;image->storageOwner=storage;}
                 }readyUrl=frame.url;index=frame.index;log("native_seek_preview ready=%d index=%u cell_width=%u cached_rgb=1",image!=nullptr,index,storyboard.width);
             }

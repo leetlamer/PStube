@@ -2,6 +2,7 @@
 #include "native_contract.h"
 #include "native_media_gate.h"
 #include "cache_transfer.h"
+#include "frame_guard.h"
 #include <string.h>
 #include <limits.h>
 #ifdef PSTUBE_REGISTERED_TITLE
@@ -63,9 +64,12 @@ class DecoderSession {
     struct Ownership {unsigned sequence=0,accepted=0,supplied=0;int returned=-1;} ownership[32]{};
     bool checkUnwritten(const SceVideodec2FrameBuffer& fb,const SceVideodec2OutputInfo& out,bool& untouched){untouched=false;if(!unwrittenGuard || !out.valid)return true;
         if(out.buffer!=fb.buffer || out.error || out.picture_count!=1 || out.codec!=config.codec_type || !out.width || !out.height || (out.width&1) || (out.height&1) || out.width>(unsigned)config.max_width || out.height>(unsigned)config.max_height || out.pitch<out.width || out.pitch>8192 || (config.profile==2 ? out.pitch_bytes!=2*out.pitch : (out.pitch_bytes && out.pitch_bytes!=out.pitch)) || (config.profile!=2 && out.frame_format) || uint64_t(out.pitch_bytes?out.pitch_bytes:out.pitch)*out.height*3/2>out.buffer_size || uint64_t(out.pitch_bytes?out.pitch_bytes:out.pitch)*out.height*3/2>frameSize)return false;
-        if(!transfer(fb.buffer,frameSize))return false;const auto* bytes=static_cast<const uint8_t*>(fb.buffer);untouched=true;bool detail=++guardChecks<=32;size_t changed=0;
-        for(unsigned row=0;(untouched || detail) && row<out.height*3/2;++row)for(unsigned col=0;col<out.width;++col)if(bytes[size_t(row)*out.pitch+col]!=0xa5){untouched=false;++changed;if(!detail)break;}
-        if(detail)log("decoder_write_inspection check=%u active_changed=%zu active_bytes=%llu y0=%u uv0=%u allocation_last=%u pitch=%u",guardChecks,changed,(unsigned long long)(uint64_t(out.width)*out.height*3/2),bytes[0],bytes[size_t(out.pitch)*out.height],bytes[frameSize-1],out.pitch);
+        if(!transfer(fb.buffer,frameSize))return false;
+        const auto* bytes=static_cast<const uint8_t*>(fb.buffer);
+        const size_t sampleBytes=config.profile==2?2u:1u;
+        untouched=untouchedPlanes(bytes,out.width*sampleBytes,out.pitch*sampleBytes,out.height*3/2);
+        if(++guardChecks==1)log("decoder_write_inspection untouched=%d active_bytes=%llu pitch_bytes=%zu",
+            untouched,(unsigned long long)(uint64_t(out.width)*out.height*3/2*sampleBytes),out.pitch*sampleBytes);
         if(untouched){++untouchedOutputs;if(untouchedOutputs<=16)log("decoder_unwritten_output count=%u active_bytes=%llu allocation_bytes=%zu padding_excluded=1",untouchedOutputs,(unsigned long long)(uint64_t(out.width)*out.height*3/2),frameSize);}return true;}
     bool transfer(const void* address,size_t bytes){if(!cacheTransfers)return true;uint64_t begin=clockUs?clockUs():0;bool ok=transferNativeCache(address,bytes);if(clockUs)cacheTransferUs+=clockUs()-begin;++cacheTransferCalls;cacheTransferBytes+=bytes;return ok;}
     bool direct(DirectBlock& b, size_t size) {
@@ -83,10 +87,22 @@ class DecoderSession {
         if (b.offset >= 0) log("release_direct rc=0x%08x",(unsigned)api.releaseDirect(b.offset,b.size));
         b = {};
     }
+    bool prepareCompute(SceVideodec2ComputeMemoryInfo& cm) {
+        cm = {}; cm.size = sizeof(cm);
+        log("enter QueryComputeMemoryInfo"); int rc = api.queryCompute(&cm);
+        log("query_compute rc=0x%08x bytes=%llu",(unsigned)rc,(unsigned long long)cm.cpu_gpu_size);
+        size_t bytes = 0;
+        if (rc || !cm.cpu_gpu_size || !alignSize(cm.cpu_gpu_size,64u<<20,bytes)) return false;
+        if (!direct(compute,bytes)) return false;
+        cm.cpu_gpu_size = compute.size; cm.cpu_gpu = compute.address;
+        return true;
+    }
 public:
+    bool allowQueueRebuild=false;
     DecoderSession(const DecoderApi& functions, Log logger, uint64_t (*timer)()=nullptr): api(functions),log(logger),clockUs(timer) {}
     bool setProgressiveOptimization(bool enabled){if(decoder)return false;progressiveOptimization=enabled;return true;}
     bool setUnwrittenGuard(bool enabled){if(decoder)return false;unwrittenGuard=enabled;return true;}
+    size_t alignedFrameBytes()const{return frameSize;}
     unsigned unwrittenOutputs()const{return untouchedOutputs;}
     bool setDpbFrames(int frames){if(decoder || (frames!=-1 && frames!=8))return false;dpbFrames=frames;return true;}
     bool setOutputPool(unsigned slots,bool noReuse=false){if(decoder || slots<8 || slots>256)return false;outputSlots=slots;noOutputReuse=noReuse;return true;}
@@ -135,15 +151,10 @@ public:
                 api.unmap!=nullptr,api.mapFlexible!=nullptr,api.releaseFlexible!=nullptr);
             return false;
         }
-        SceVideodec2ComputeMemoryInfo cm{}; cm.size = sizeof(cm);
-        log("enter QueryComputeMemoryInfo"); int rc = api.queryCompute(&cm);
-        log("query_compute rc=0x%08x bytes=%llu",(unsigned)rc,(unsigned long long)cm.cpu_gpu_size);
-        size_t bytes = 0;
-        if (rc || !cm.cpu_gpu_size || !alignSize(cm.cpu_gpu_size,64u<<20,bytes)) return false;
-        if (!direct(compute,bytes)) return false;
-        cm.cpu_gpu_size = compute.size; cm.cpu_gpu = compute.address;
+        SceVideodec2ComputeMemoryInfo cm{};
+        if (!prepareCompute(cm)) return false;
         SceVideodec2ComputeConfigInfo cc{}; cc.size = sizeof(cc);
-        log("enter AllocateComputeQueue"); rc = api.allocateQueue(&cc,&cm,&queue);
+        log("enter AllocateComputeQueue"); int rc = api.allocateQueue(&cc,&cm,&queue);
         log("allocate_queue rc=0x%08x nonnull=%d",(unsigned)rc,queue!=nullptr);
 #ifdef PSTUBE_REGISTERED_TITLE
         // The test console rejected this allocation once, then accepted the
@@ -154,6 +165,23 @@ public:
             sceKernelUsleep(delay);
             rc = api.allocateQueue(&cc, &cm, &queue);
             log("decoder_queue_retry delay_us=%u rc=0x%08x acquired=%d", delay, (unsigned)rc, queue!=nullptr);
+        }
+        // A failed allocation owns no queue. Rebuild only its backing block,
+        // before allocating any decoder, input or output memory.
+        if (allowQueueRebuild && !queue && static_cast<unsigned>(rc)==0x811d0200u) {
+            rc=api.unmap(compute.address,compute.size);
+            log("decoder_queue_rebuild unmap_rc=0x%08x",(unsigned)rc);
+            if (rc) return false;
+            compute.address=nullptr;
+            rc=api.releaseDirect(compute.offset,compute.size);
+            log("decoder_queue_rebuild release_rc=0x%08x",(unsigned)rc);
+            if (rc) return false;
+            compute={};
+            sceKernelUsleep(750000u);
+            if (!prepareCompute(cm)) return false;
+            cc={}; cc.size=sizeof(cc);
+            rc=api.allocateQueue(&cc,&cm,&queue);
+            log("decoder_queue_rebuild delay_us=750000 rc=0x%08x acquired=%d",(unsigned)rc,queue!=nullptr);
         }
 #endif
         if (rc || !queue || !vp9Config(width,height,queue,config)) return false;
@@ -197,12 +225,14 @@ public:
         uintptr_t start=reinterpret_cast<uintptr_t>(frames.address), pointer=reinterpret_cast<uintptr_t>(out.buffer);
         if (pointer < start || pointer-start >= frames.size || need > frames.size-(pointer-start) || need > out.buffer_size) return false;
         if(!transfer(out.buffer,static_cast<size_t>(need)))return false;
-        // Hash luma samples to make actual driver output distinguishable from a
-        // mere successful API call. No CPU/software decoder exists in this probe.
-        uint64_t hash=1469598103934665603ull; const auto* pixels=static_cast<const uint8_t*>(out.buffer);
-        for (uint64_t i=0;i<uint64_t(out.pitch)*out.height;i+=97) hash=(hash^pixels[i])*1099511628211ull;
         ++metrics.pictures;
+        // The registered player discards probe hashes. Retain full diagnostics
+        // for standalone fixtures and all per-picture bounds and cache checks.
+#ifndef PSTUBE_REGISTERED_TITLE
+        uint64_t hash=1469598103934665603ull;const auto* pixels=static_cast<const uint8_t*>(out.buffer);
+        for(uint64_t i=0;i<uint64_t(out.pitch)*out.height;i+=97)hash=(hash^pixels[i])*1099511628211ull;
         log("hardware_picture_validated=1 luma_sample_hash=%016llx",(unsigned long long)hash);
+#endif
         return !consumer || consumer(consumerContext,out);
     }
     bool submit(const uint8_t* data,size_t size,unsigned sequence,bool& gotPicture) {
