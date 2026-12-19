@@ -94,6 +94,8 @@ static int console_curl_on_socket(void *user, curl_socket_t socket, curlsocktype
 
 void console_curl_setup(CURL *easy)
 {
+    /* Only the direct media reader may opt into HTTP/2. */
+    (void)curl_easy_setopt(easy, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);
     (void)curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L);
     (void)curl_easy_setopt(easy, CURLOPT_CAINFO, console_curl_ca_file());
     (void)curl_easy_setopt(easy, CURLOPT_SOCKOPTFUNCTION, console_curl_on_socket);
