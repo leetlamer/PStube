@@ -1,23 +1,17 @@
 <p align="center"><img src="pstube-ps5/branding/GlossyBluePStubePlayButton.png" alt="PStube" width="180"></p>
 
-# PStube 2.1.1 for PS5
+# PStube 2.2.0 for PS5
 
 Watch Ad Free YouTube on a homebrew-enabled PS5 or PS5 Pro. Browse from the couch, follow live broadcasts and pick up where you left off. PStube runs directly on your console.
 
-**[Download for PS5](https://github.com/leetlamer/PStube/releases/download/v2.1.1/PStube-2.1.1-PS5.zip)** · [All downloads](https://github.com/leetlamer/PStube/releases/tag/v2.1.1) · [Install or upgrade](docs/NATIVE_INSTALL.md) · [Controls](docs/NATIVE_FEATURES.md#controller-shortcuts)
+**[Download for PS5](https://github.com/leetlamer/PStube/releases/download/v2.2.0/PStube-2.2.0-PS5.zip)** · [All downloads](https://github.com/leetlamer/PStube/releases/tag/v2.2.0) · [Install or upgrade](docs/NATIVE_INSTALL.md) · [Controls](docs/NATIVE_FEATURES.md#controller-shortcuts)
 
 Have feedback? Contact me anytime in [#Aus on Discord](https://discord.gg/STHz3MExNa).
 
-## What’s new in 2.1.1
+## What’s new in 2.2.0
 
-- Fixed an issue that could stop a video and incorrectly suggest lowering the resolution.
-- Fixed an out-of-memory error that could prevent audio from starting or interrupt playback.
-- Improved seeking. You now have three seconds after your last adjustment to choose a time. Press Cross to jump immediately or Circle to cancel.
-- Renamed the app folder from `PPSA99922` to `PStube`.
-
-**New title ID — `PTUB50001`.** The old ID is also used by [Snes9x PS5](https://github.com/MisterTemaki/snes9xPS5). Before upgrading, check that `PPSA99922` belongs to PStube. Leave any Snes9x folder untouched. [Follow the upgrade guide](https://github.com/leetlamer/PStube/blob/main/docs/NATIVE_INSTALL.md) to keep your settings.
-
-**PKG update** — The replacement `PStube-2.1.1-PS5.pkg` installed and launched successfully on PS5. If you saw `CE-100096-6` with the original package, download the PKG again. The ZIP is unchanged. Use only one install method at a time because both use the same title ID.
+- Stability and performance fixes for video playback, seeking and transitions between videos.
+- Added **Clear cache** and **Clear metadata** under **Settings → Storage**. You can clear either one without losing your accounts, favourites, history or settings.
 
 ## What you can do with PStube
 
@@ -87,11 +81,11 @@ If the old folder belongs to PStube, back up its `settings/` folder. For a ZIP u
 
 ### ZIP installation
 
-Extract `PStube-2.1.1-PS5.zip` and copy the included `homebrew/PStube` folder into `/data/homebrew/`. Merge with the existing folder and replace the app files. Check that the executable is at `/data/homebrew/PStube/eboot.bin`. Open **PStube v.2.1.1** with a compatible native PS5 homebrew loader. Keep the folder name exactly as shown.
+Extract `PStube-2.2.0-PS5.zip` and copy the included `homebrew/PStube` folder into `/data/homebrew/`. Merge with the existing folder and replace the app files. Check that the executable is at `/data/homebrew/PStube/eboot.bin`. Open **PStube v.2.2.0** with a compatible native PS5 homebrew loader. Keep the folder name exactly as shown.
 
 ### Optional PS5 homebrew PKG
 
-Use the ZIP or the PKG, one at a time. Both have the same title ID. The [updated 2.1.1 PKG](https://github.com/leetlamer/PStube/releases/download/v2.1.1/PStube-2.1.1-PS5.pkg) installed and launched successfully on PS5. It needs a compatible PS5 homebrew package installer and a writable `/data/homebrew/` directory. If the original package gave you `CE-100096-6`, download the replacement and check it against `SHA256SUMS` on the release page. Back up your settings before changing installation methods.
+Use the ZIP or the PKG, one at a time. Both have the same title ID. The [2.2.0 PKG](https://github.com/leetlamer/PStube/releases/download/v2.2.0/PStube-2.2.0-PS5.pkg) needs a compatible PS5 homebrew package installer and a writable `/data/homebrew/` directory. Check your download against `SHA256SUMS` on the release page. Back up your settings before changing installation methods.
 
 [Changelog](CHANGELOG.md) · [Build instructions](docs/BUILDING.md) · [Third-party credits](pstube-react-ps5/THIRD_PARTY.md) · [License](LICENSE)
 

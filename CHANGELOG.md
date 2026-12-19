@@ -1,5 +1,10 @@
 # PStube changelog
 
+## 2.2.0
+
+- Stability and performance fixes for video playback, seeking and transitions between videos.
+- Added **Clear cache** and **Clear metadata** under **Settings → Storage**. You can clear either one without losing your accounts, favourites, history or settings.
+
 ## 2.1.1
 
 - Fixed an issue that could stop a video and incorrectly suggest lowering the resolution.
