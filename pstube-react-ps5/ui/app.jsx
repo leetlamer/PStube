@@ -7,9 +7,9 @@ const View='View';
 const ink=0xff0b1018, rail=0xff101824, card=0xff172231, line=0xff283747;
 const white=0xfff6f8fc, muted=0xffa9bacb, accent=0xff77ccff, active=0xff203f5c;
 const icons=['icon_home','action_search','icon_subscriptions','icon_channels','icon_history','icon_playlist','lb_ic_thumb_up','icon_music','icon_gaming','icon_live','icon_news','icon_shorts','icon_playlist','icon_history','icon_settings','action_screen_off'];
-const settings=['Playback','SponsorBlock','DeArrow','Accounts','Network'];
-const settingsInfo=['Quality, buffering and frame timing','Skip community-marked segments','Community titles and thumbnails','Sign in and switch profiles','DNS and proxy preferences'];
-const settingsIcons=['icon_settings','lb_ic_skip_next','settings_dearrow','icon_channels','action_search'];
+const settings=['Playback','SponsorBlock','DeArrow','Accounts','Network','Storage'];
+const settingsInfo=['Quality, buffering and frame timing','Skip community-marked segments','Community titles and thumbnails','Sign in and switch profiles','Playback engine, DNS and proxy','Clear cache or video metadata'];
+const settingsIcons=['icon_settings','lb_ic_skip_next','settings_dearrow','icon_channels','action_search','icon_playlist'];
 const footerTop=1004;
 function Op({op,x=0,y=0,w=0,h=0,value=0,index=-1,color=white,detail=0,label=''}) {
   return <View style={{op,x:Math.round(x),y:Math.round(y),w:Math.round(w),h:Math.round(h),value,index,color,detail,label}}/>;
