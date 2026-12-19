@@ -1,4 +1,4 @@
-# PStube 2.1.1 features
+# PStube 2.2.0 features
 
 ## Find something to watch
 
@@ -28,8 +28,8 @@
 - **SponsorBlock** can skip sponsor messages, intros and outros marked by other viewers. Choose which sections to skip, how long they have to be and whether to show a notice.
 - **DeArrow** lets you choose community-written titles and alternative thumbnails independently.
 - **Community ratings** can show estimated dislike counts through Return YouTube Dislike.
-- **Network settings** let you choose encrypted DNS or a proxy just for PStube.
-- **Local storage** keeps settings, cached images, video details and logs together in the PStube folder.
+- **Network settings** let you choose encrypted DNS, a proxy or a playback mode. Try HTTP/2 preferred or Compatibility if direct streams are slow.
+- **Storage controls** let you clear cached images or video details separately without losing your account, favourites or settings.
 
 Available streams, account actions, captions, comments and previews depend on what YouTube supplies. Some videos may still require verification.
 

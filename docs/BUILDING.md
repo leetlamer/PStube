@@ -1,29 +1,18 @@
-# Building PStube 2.1.1
+# Building PStube 2.2.0
 
-The 2.1.1 app lives in `pstube-react-ps5/`. Build on macOS with the native toolchain described below. Use the 2.1.1 source/relink archive for additional pinned dependencies and link inputs. Extract the PS5 React and Embedded React ZIPs and QuickJS tarball under `reference/`. Keep the original archives in `reference/archives/`. The source/relink archive includes the four MediaServiceCore files used to build the client profiles. For a Git checkout or to run the tests with upstream fixtures, extract [MediaServiceCore db543d4](https://github.com/yuliskov/MediaServiceCore/archive/db543d4d5d639cbf3084e3870b0dac6e4e2524a1.zip) into `reference/MediaServiceCore-db543d4d5d639cbf3084e3870b0dac6e4e2524a1/`. Dependencies and checksums are listed in `pstube-react-ps5/dependencies.json`.
+Run the following commands from the workspace root on macOS with the PS5 SDK, PacBrew, CMake and native media dependencies installed. See the [app guide](../pstube-react-ps5/README.md) and [dependency notes](../pstube-react-ps5/THIRD_PARTY.md).
+
+The source and relink archive includes the inputs for generating SmartTube profiles. For a Git checkout or the complete upstream test fixtures, extract [MediaServiceCore ea0e04a](https://github.com/yuliskov/MediaServiceCore/archive/ea0e04ad45427eff455eb1f2eb1323c697be4e6a.zip) into `reference/MediaServiceCore-ea0e04ad45427eff455eb1f2eb1323c697be4e6a/`. The networking script verifies the curl and nghttp2 archives in `reference/archives/` before building them.
 
 ```sh
+bash pstube-react-ps5/scripts/build-http2.sh
 python3 pstube-react-ps5/scripts/build.py
 python3 pstube-react-ps5/scripts/package.py
 ```
 
-The installable file is `pstube-react-ps5/dist/PStube-2.1.1-PS5.zip`.
+The output is `pstube-react-ps5/dist/PStube-2.2.0-PS5.zip`. The matching objects and link manifest are in `pstube-react-ps5/build/release-2.2.0/` in the source and relink archive. Replace `$WORKSPACE` in the manifest with the extracted workspace path. Run `sh pstube-react-ps5/scripts/test-smarttube.sh` with the full upstream fixtures to check resolver and storage behaviour.
 
-The `pstube-react-ps5/build/release-2.1.1/` folder in the source/relink archive includes the matching object files and link manifest. Replace `$WORKSPACE` in manifest paths with the extracted workspace. Use the SDK and linker layout below. Run `sh pstube-react-ps5/scripts/test-smarttube.sh` to check the generated profiles, storage and resolver.
-
-## Optional PS5 PKG
-
-The [replacement PKG](https://github.com/leetlamer/PStube/releases/tag/v2.1.1) was packaged separately and tested on PS5. Verify it against the release’s `SHA256SUMS`. The original packaging script below produced a package that installed but failed to launch with `CE-100096-6`. It writes to the same output filename, so keep the tested download in a separate folder.
-
-### Original experimental packaging method
-
-After creating the ZIP, use .NET 10 and the [LibProsperoPkg source](https://github.com/drakmor/LibProsperoPKG) at commit `be79990357efa6c1a873ae7443dec6e640172914`. The build checks the SHA-256 of the GitHub main-branch ZIP for that revision. On macOS the build also uses Homebrew OpenSSL 3 for SHA3-256. The temporary build excludes the optional third-party runtime module, stores app files uncompressed and handles the trailing index entry when the number of blocks is a multiple of eight. No packaging tools are installed on the PS5.
-
-```sh
-python3 pstube-react-ps5/scripts/package-pkg.py reference/archives/LibProsperoPKG-main.zip
-```
-
-This builds the optional experimental homebrew package from the ZIP, validates the structure and checks the extracted app files. It accounts for the packaging library setting the two zero SDK and system version fields to its 2.00 baseline. The structural checks passed even though launch failed on PS5.
+The Windows PKG is prepared separately from the same application files. The older `package-pkg.py` script targets the original experimental 2.1.1 package and is outside the 2.2.0 build.
 
 ## Historical 1.2.0 build
 
