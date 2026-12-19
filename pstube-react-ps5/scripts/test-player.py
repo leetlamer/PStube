@@ -4,9 +4,17 @@ import shutil,subprocess
 app=Path(__file__).resolve().parents[1]
 up=app.parent/'pstube-ps5/experimental/native-decoder'
 inc=app/'experimental/native-decoder'
-out=app/'build/release-2.1.1/host/regressions'
+out=app/'build/release-2.2.0/host/regressions'
 out.mkdir(parents=True,exist_ok=True)
-checks={'live_allocation_pool_test':[],'native_video_navigation_test':[],'video_rebuffer_test':[],
+window_test=out/'playback-window'
+subprocess.run(['clang++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=undefined',
+    '-fno-sanitize-recover=all',app/'tests/playback_window.cpp','-o',window_test],check=True)
+subprocess.run([window_test],check=True)
+wait_test=out/'playback-wait'
+subprocess.run(['clang++','-std=c++17','-O1','-Wall','-Wextra','-Werror','-fsanitize=undefined',
+    '-fno-sanitize-recover=all',app/'tests/playback_wait.cpp','-lpthread','-o',wait_test],check=True)
+subprocess.run([wait_test],check=True,timeout=10)
+checks={'live_allocation_pool_test':[],'native_video_navigation_test':[],'video_rebuffer_test':[],'session_test':[],'nv12_layout_test':[],
         'native_channel_directory_test':['core','json','tv_oauth'],'native_watch_history_test':['core','json','tv_oauth']}
 for name,shared in checks.items():
     source=out/(name+'.cpp');shutil.copyfile(up/source.name,source)
@@ -125,14 +133,18 @@ subprocess.run([probe,app/'fixtures/live-2160.mp4',*audioFixtures],check=True)
 print('PASS: first packet preserved for fragmented MP4, MPEG-TS and ADTS; unknown prefixes use automatic probing')
 aac=out/'prepared.mp4'
 opus=out/'prepared.webm'
+indexed=out/'resume.m4a'
+dash=out/'resume.mp4'
 for path,duration,options in [(aac,150,['-ar','44100','-c:a','aac','-movflags','+empty_moov+default_base_moof','-frag_duration','9980000']),
+                              (indexed,610,['-ar','44100','-c:a','aac','-movflags','+faststart']),
+                              (dash,610,['-ar','44100','-c:a','aac','-movflags','+dash+global_sidx','-frag_duration','9980000']),
                               (opus,2,['-c:a','libopus'])]:
     subprocess.run([ffmpeg/'bin/ffmpeg','-v','error','-y','-f','lavfi','-i',f'sine=frequency=440:duration={duration}',
                     *options,path],check=True)
 prepared=out/'prepared-audio'
 subprocess.run(['clang++','-std=c++17','-fsanitize=undefined','-fno-sanitize-recover=all',app/'tests/prepared_audio.cpp',
                 '-I'+str(ffmpeg/'include'),'-L'+str(ffmpeg/'lib'),'-lavformat','-lavcodec','-lswresample','-lavutil','-o',prepared],check=True)
-subprocess.run([prepared,aac,opus],check=True)
+subprocess.run([prepared,aac,opus,indexed,dash],check=True)
 print('PASS: direct AAC and Opus, segmented fallback, bounded audio open retry and playback restart policy')
 subprocess.run(['clang++','-std=c++17','-fsanitize=undefined','-fno-sanitize-recover=all',
     app/'tests/thumbnail_worker.cpp','-I'+str(ffmpeg/'include'),'-L'+str(ffmpeg/'lib'),
@@ -149,7 +161,7 @@ exe=out/'home-shorts'
 subprocess.run(['clang++','-std=c++17','-fsanitize=undefined','-fno-sanitize-recover=all',
     app/'tests/home_shorts.cpp',app/'src/shared/core.cpp',app/'src/shared/json.cpp','-o',exe],check=True)
 subprocess.run([exe],check=True)
-print('PASS: streamed Shorts shelf recognition, continuation shape and five-card settings navigation')
+print('PASS: streamed Shorts shelf recognition, continuation shape and six-card settings navigation')
 
 exe=out/'channel-uploads'
 subprocess.run(['clang++','-std=c++17','-fsanitize=undefined','-fno-sanitize-recover=all',
@@ -157,3 +169,13 @@ subprocess.run(['clang++','-std=c++17','-fsanitize=undefined','-fno-sanitize-rec
     '-lpthread','-o',exe],check=True)
 subprocess.run([exe],check=True)
 print('PASS: channel uploads feed order, live pinning, continuation ownership and videos-tab fallback')
+
+exe=out/'frame-guard'
+subprocess.run(['clang++','-std=c++17','-O2','-fsanitize=undefined','-fno-sanitize-recover=all',
+    app/'tests/frame_guard.cpp','-o',exe],check=True)
+subprocess.run([exe],check=True)
+
+exe=out/'playback-queue'
+subprocess.run(['clang++','-std=c++17','-Wno-return-type','-O2','-fsanitize=undefined','-fno-sanitize-recover=all',
+    '-I'+str(inc),'-I'+str(out),app/'tests/playback_queue.cpp','-lpthread','-o',exe],check=True)
+subprocess.run([exe],check=True,timeout=20)
