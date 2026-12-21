@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {performance} from 'node:perf_hooks';
-const source=fs.readFileSync(new URL('../build/release-2.2.0/ui.js',import.meta.url),'utf8');
-const base={menuItems:[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15],count:1000,shorts:false,
+const source=fs.readFileSync(new URL('../build/release-2.3.0/ui.js',import.meta.url),'utf8');
+const base={menuItems:[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16],count:1000,shorts:false,
   shelves:[],channelCount:0,channelList:false,selected:0,vertical:0,expand:0,menu:0,sidebar:false,
   channelCursor:0,channelOffset:0,channelFocus:false,settings:false,group:-1,setting:0,options:[]};
 let scene=[],commits=0;
@@ -41,6 +41,20 @@ assert.ok(scene.filter(r=>r[0]===7).length<12);assert.ok(scene.some(r=>r[0]===7&
 render({shelves:[[0,200,190],[200,10,0],[210,700,0]],selected:192});assert.ok(images().some(r=>r[6]===192));assert.ok(images().length<20);
 const collapsed=images()[1][1];render({shelves:[[0,200,190]],selected:192,expand:0.6});
 assert.notEqual(images()[1][1],collapsed);assert.ok(labels().includes('@menu'));
+render({sidebar:true,expand:1,menu:16});
+const rail=scene.filter(r=>r[0]===2&&r[9]==='@menu');
+assert.equal(rail.length,17);
+assert.equal(rail.at(-1)[6],16);
+assert.ok(rail.at(-2)[2]+46<rail.at(-1)[2] && rail.at(-1)[2]+30<1080);
+assert.ok(labels().includes('♥'));
+for(const expand of [0,0.5,1]){
+  render({sidebar:expand===1,expand,menu:16});
+  const version=scene.find(r=>r[9]==='@version');
+  const button=scene.find(r=>r[0]===1 && r[1]===16 && r[2]>980);
+  assert.ok(version && button && version[2]>button[2]+button[4]);
+  assert.equal(version[3],Math.round(100+205*expand));
+  assert.ok(version[2]+version[5]<=1064);
+}
 for(const expand of [0,.25,.75,1]){
   render({expand,sidebar:expand===1});
   const clock=scene.find(r=>r[0]===9);

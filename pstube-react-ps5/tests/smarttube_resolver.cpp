@@ -250,6 +250,54 @@ int main(int argc,char** argv){
             assert(at==seek && !recovery.requestRefresh(VideoDenial::BeforePlayback,replacement,false,true,-1,at,automatic));
             assert(requests.size()==1);
         }
+        // RC2: an already-playing public 1080p file was refused while finding
+        // the keyframe for 4:28.333. The same time can also be a cold resume.
+        for(bool afterSeek:{true,false})for(bool automatic:{true,false}){
+            constexpr int64_t origin=8333000,target=268333000;
+            NativeAccessToken="fixture";
+            PlaybackSourceCache recovery;
+            YouTubeSelection playing;
+            requests.clear();replies={reload,protectedPair,direct};
+            assert(recovery.acquire(playing,quiet,id,2160,reused,"PL-private") && !reused);
+            assert(playing.issuer==smarttube::VisionOS && !playing.accountMedia);
+            assert(recovery.acquire(playing,quiet,id,2160,reused,"PL-private") && reused);
+            int64_t position=target;
+            VodRefusal video{true,false};
+            auto why=video.classify(false,false,true,false,-1);
+            assert(recovery.requestRefresh(why,playing,false,true,-1,position,automatic,video,
+                                           afterSeek?origin:0,afterSeek?origin:-1));
+            assert(position==target && !recovery.ready[2]);
+            requests.clear();replies={reload,protectedPair,offer};
+            YouTubeSelection next;
+            assert(recovery.acquire(next,quiet,id,2160,reused,"PL-private") && !reused);
+            assert(next.issuer==(afterSeek?smarttube::VisionOS:smarttube::WebSafari));
+            assert(requests.size()==3 && !requests[0].authorization.empty() && !requests[1].authorization.empty());
+            assert(!next.accountMedia && requests.back().authorization.empty());
+            assert(requests.back().body.find("PL-private")==std::string::npos);
+            assert(next.videoUrl!=playing.videoUrl && !next.vodSegments.sabr.itag);
+            assert(next.videoItag==(automatic?247:248));
+            assert(!recovery.requestRefresh(why,next,false,true,-1,position,automatic,video,origin,origin));
+            assert(recovery.refreshCount==1 && position==target);
+            NativeAccessToken.clear();
+        }
+        // Rewind to zero is still a seek if a picture was already displayed.
+        for(bool linked:{false,true}){
+            NativeAccessToken=linked?"fixture":"";
+            PlaybackSourceCache recovery;
+            auto playing=original;
+            playing.issuer=smarttube::Tv;
+            playing.accountMedia=linked;
+            int64_t at=0;
+            assert(recovery.requestRefresh(VideoDenial::BeforePlayback,playing,false,true,-1,at,
+                                           true,{true,false},8333000,268333000));
+            requests.clear();replies={offer};
+            YouTubeSelection next;
+            assert(recovery.acquire(next,quiet,id,2160,reused));
+            assert(next.issuer==smarttube::Tv && next.accountMedia==linked && requests.size()==1);
+            assert(next.height==720 && at==0);
+            NativeAccessToken.clear();
+        }
+        puts("PASS: long seek at 268.333 s, cold resume, rewind to zero, viewer isolation and single retry");
         assert(nativeWorkerAttributes.prepare());
         for(bool cancel:{false,true}){
             DirectRefresh worker;
@@ -289,9 +337,105 @@ int main(int argc,char** argv){
         assert(!segments.requestRefresh(VideoDenial::SegmentStart,video,false,true,123,at));
         assert(segments.requestRefresh(VideoDenial::SegmentStart,video,false,true,-1,at));
         requests.clear();replies={offer};
-        assert(!segments.acquire(guest,quiet,id,2160,reused));
+        assert(segments.acquire(guest,quiet,id,2160,reused));
+        assert(!guest.accountMedia && guest.videoBytes && guest.audioBytes && !guest.vodSegments.sabr.itag);
+        video.accountMedia=true;
+        PlaybackSourceCache signedSegments;
+        assert(signedSegments.requestRefresh(VideoDenial::SegmentStart,video,false,true,-1,at));
+        requests.clear();replies={offer};
+        assert(!signedSegments.acquire(guest,quiet,id,2160,reused));
         puts("PASS: 36.46 s recovery, alternate 720p, manual quality, viewer isolation and bounded segment refresh");
     }
+    // Reproduce the test1 failure at 64.20 s. The packet worker reported
+    // success with buffered video when a later audio request was refused.
+    {
+        const VodRefusal both{true,true},audio{false,true},video{true,false};
+        assert(both.safeAfterWorkers(true,false,true,true,0,true));
+        assert(audio.safeAfterWorkers(true,false,true,true,0,true));
+        assert(!audio.safeAfterWorkers(false,false,true,true,0,true));
+        assert(!video.safeAfterWorkers(true,false,true,true,0,true));
+        assert(video.safeAfterWorkers(false,false,true,true,0,true));
+        assert(!both.safeAfterWorkers(true,false,false,true,0,true));
+        assert(!both.safeAfterWorkers(true,false,true,false,0,true));
+        assert(!both.safeAfterWorkers(true,false,true,true,0,false));
+        assert(!both.safeAfterWorkers(true,false,true,true,-12,true));
+        constexpr int64_t pos=64200000;
+        assert(both.classify(false,true,true,true,pos)==VideoDenial::Forbidden);
+        assert(both.classify(false,false,false,true,pos)==VideoDenial::Forbidden);
+        assert(audio.classify(false,false,true,false,-1)==VideoDenial::BeforePlayback);
+        assert(audio.classify(true,false,true,true,pos)==VideoDenial::SegmentPlaying);
+        int64_t at=0;
+        PlaybackSourceCache paired;
+        requests.clear();replies={updated};
+        DirectRefresh worker;
+        worker.start(original,2160,{},quiet);
+        assert(worker.finish(false) && worker.available());
+        assert(paired.requestRefresh(both.classify(false,false,true,true,pos),original,false,true,pos,at,true,both,pos));
+        YouTubeSelection newPair;
+        assert(at==pos && paired.acquire(newPair,quiet,id,2160,reused,{},&worker));
+        assert(newPair.audioUrl!=original.audioUrl && newPair.videoUrl!=original.videoUrl && requests.size()==1);
+        paired.observePlayback(pos+59999999);
+        assert(paired.refreshUsed && !paired.requestRefresh(refresh,newPair,false,true,pos+90000000,at));
+        paired.observePlayback(pos+60000000);
+        assert(!paired.refreshUsed);
+        assert(paired.requestRefresh(refresh,newPair,false,true,pos+60000000,at,true,both,pos+60000000));
+        requests.clear();replies={direct};
+        assert(paired.acquire(newPair,quiet,id,2160,reused));
+        paired.observePlayback(pos+120000000);
+        assert(paired.requestRefresh(refresh,newPair,false,true,pos+120000000,at,true,both,pos+120000000));
+        requests.clear();replies={updated};
+        assert(paired.acquire(newPair,quiet,id,2160,reused));
+        paired.observePlayback(pos+180000000);
+        assert(paired.refreshUsed && paired.refreshCount==3);
+        for(bool changed:{false,true}){
+            auto onlyOne=direct;
+            onlyOne.insert(onlyOne.find(changed?"/a\"":"/v\"")+2,"-new");
+            PlaybackSourceCache audioOnly;
+            at=73160000;
+            assert(audioOnly.requestRefresh(VideoDenial::BeforePlayback,original,false,true,-1,at,true,audio));
+            requests.clear();replies={onlyOne};
+            assert(audioOnly.acquire(newPair,quiet,id,2160,reused)==changed && at==73160000);
+            PlaybackSourceCache needBoth;
+            assert(needBoth.requestRefresh(refresh,original,false,true,pos,at,true,both));
+            requests.clear();replies={onlyOne};
+            assert(!needBoth.acquire(newPair,quiet,id,2160,reused));
+        }
+        puts("PASS: paired 64.20 s refusal, audio-only seek, viewer, cleanup, fresh pair and recovery limits");
+    }
+    // Initial failure and interrupted playback use different profile ordering.
+    // Verify that even a signed-in retry which requests another client stays
+    // signed in and that verification is always terminal.
+    for(bool linked:{false,true}){
+        NativeAccessToken=linked?"fixture":"";
+        auto linkedSource=original;
+        linkedSource.issuer=smarttube::Tv;
+        linkedSource.accountMedia=linked;
+        for(bool early:{false,true}){
+            int64_t resume=0;
+            PlaybackSourceCache source;
+            assert(source.requestRefresh(early?VideoDenial::BeforePlayback:refresh,linkedSource,
+                   false,true,early?-1:64200000,resume));
+            requests.clear();replies={updated};
+            YouTubeSelection next;
+            assert(source.acquire(next,quiet,id,2160,reused));
+            assert(requests.size()==1 && next.accountMedia==linked);
+            assert(next.issuer==(!early?smarttube::Tv:linked?smarttube::TvDowngraded:smarttube::VisionOS));
+            assert(requests.front().authorization.empty()!=linked);
+        }
+        for(bool verification:{false,true}){
+            if(!verification && !linked)continue;
+            PlaybackSourceCache source;
+            int64_t at=0;
+            assert(!source.requestRefresh(VideoDenial::Verification,linkedSource,false,true,-1,at));
+            assert(source.requestRefresh(VideoDenial::BeforePlayback,linkedSource,false,true,-1,at));
+            requests.clear();replies={verification?challenge:reload};
+            YouTubeSelection next;
+            assert(!source.acquire(next,quiet,id,2160,reused) && requests.size()==1);
+            if(verification)assert(NativePlaybackError.find("human verification")!=std::string::npos);
+        }
+    }
+    NativeAccessToken.clear();
+    puts("PASS: source ordering on startup and interruption, retained viewer, terminal verification and account-only retry");
     PlaybackSourceCache unchanged;
     assert(unchanged.requestRefresh(refresh,original,false,true,34034000,position));
     requests.clear();replies={direct};

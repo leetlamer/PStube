@@ -40,10 +40,25 @@ int main(){
         preparation.finish(i!=3);
         assert(calls==i+1);
         preparation.plan("12345678901");
+        if(i==0)preparation.beginSelected(id,user);
         assert(preparation.take(i==1?"12345678901":id,i==2?"other":user,details)==(i==0));
         assert(!preparation.take(id,user,details));
         if(i==0)assert(details.channelName=="Test channel");
     }
     invalid=false;
     assert(fetchVideoDetails(id,user,quiet,details) && calls==7);
+    preparation.beginSelected(id,user);
+    preparation.beginSelected(id,user);
+    assert(preparation.take(id,user,details) && calls==8);
+    assert(details.channelName=="Test channel" && !preparation.take(id,user,details));
+    slow=true;
+    preparation.beginSelected(id,user);
+    assert(!preparation.take(id,"other",details) && calls==9);
+    preparation.beginSelected(id,user);
+    preparation.finish(false);
+    assert(!preparation.take(id,user,details) && calls==10);
+    slow=false;
+    invalid=true;
+    preparation.beginSelected(id,user);
+    assert(!preparation.take(id,user,details) && calls==11);
 }

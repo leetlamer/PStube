@@ -11,6 +11,8 @@ static void quiet(const char*,...){}
 static std::atomic<bool> started{false},releaseWorker{false};
 static pthread_t owner;
 static bool expectWorker=false;
+static uint64_t testClock(){return 1;}
+static std::string reply="[]";
 static bool ytFetch(const smarttube::Request& request,std::string& body,Log,void*,size_t limit,void*,void*,long timeout){
     assert(request.authorization.empty() && request.httpGet);
     if(request.accept=="image/jpeg"){
@@ -26,11 +28,11 @@ static bool ytFetch(const smarttube::Request& request,std::string& body,Log,void
     if(!expectWorker)return false;
     started=true;
     while(!releaseWorker)std::this_thread::yield();
-    body="[]";
+    body=reply;
     return true;
 }
 }
-#include "../experimental/native-decoder/startup_sponsor_request.h"
+#include "../experimental/native-decoder/opening_sponsor.h"
 
 int main(){
     using namespace pstube_native;
@@ -54,4 +56,34 @@ int main(){
     sheet.preview("https://i.ytimg.com/preview");
     sheet.finish();
     assert(sheet.ok && sheet.body=="fixture");
+
+    NativeSponsorEnabled=true;
+    NativeServiceVideoId="abcdefghijk";
+    reply=R"([{"category":"sponsor","actionType":"skip","segment":[0,5],"videoDuration":30}])";
+    {
+        OpeningSponsor opening(quiet);
+        opening.begin(NativeServiceVideoId);
+        assert(!NativeSponsorFetched && NativeSponsorSegments.empty());
+        opening.publish(30000000,testClock);
+        assert(NativeSponsorFetched && NativeSponsorMarkers.size()==1);
+        int64_t target=-1;
+        assert(nativeSponsorAction(0,30000000,target)==2 && target==5100000);
+        assert(nativeSponsorAction(0,30000000,target)==0);
+    }
+    NativeSponsorFetched=false;
+    NativeSponsorSegments.clear();
+    {
+        OpeningSponsor stale(quiet);
+        stale.begin(NativeServiceVideoId);
+        NativeServiceVideoId="12345678901";
+        stale.publish(30000000,testClock);
+        assert(!NativeSponsorFetched && NativeSponsorSegments.empty());
+    }
+    NativeServiceVideoId="abcdefghijk";
+    {
+        OpeningSponsor aborted(quiet);
+        aborted.begin(NativeServiceVideoId);
+    }
+    assert(!NativeSponsorFetched && NativeSponsorSegments.empty());
+    puts("PASS: sponsor at zero, one-time skip, stale selection and aborted opening");
 }

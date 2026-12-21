@@ -87,7 +87,7 @@ int main(int argc,char** argv){
         requests.clear();replies={bad};uint64_t wire=0;VodSabrInput reader;
         assert(reader.open(offer,false,0,scratch,sizeof(scratch),quiet));
         assert(VodSabrInput::read(&reader,out,sizeof(out),stop,wire)<0 && requests.size()==1);
-        assert(!reader.startDenied);
+        assert(!reader.denied);
         stop=true;assert(VodSabrInput::read(&reader,out,sizeof(out),stop,wire)==AVERROR_EXIT);stop=false;
     }
     for(bool audio:{false,true}){
@@ -96,7 +96,7 @@ int main(int argc,char** argv){
         VodSabrInput reader;
         assert(reader.open(offer,audio,0,scratch,sizeof(scratch),quiet));
         assert(VodSabrInput::read(&reader,out,sizeof(out),stop,wire)<0);
-        assert(reader.startDenied==!audio && !wire);
+        assert(reader.denied && !wire);
     }
     if(argc==5){
         bool audio=std::string(argv[1])=="audio";unsigned itag=audio?140:247;

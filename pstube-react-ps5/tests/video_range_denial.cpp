@@ -85,10 +85,12 @@ static void check(std::vector<int> statuses,bool denied,bool success,bool cancel
 }
 int main(){
     assert(curl_global_init(CURL_GLOBAL_DEFAULT)==CURLE_OK);
-    check({403,403,403},true,false,false,9437184);
-    check({403,403,403},true,false);
-    check({403,403,206},false,true);
-    check({403,503,503},false,false);
+    check({403},true,false,false,9437184);
+    check({403},true,false);
+    check({503,503,206},false,true);
+    check({503,403},true,false);
+    check({403},true,false,false,0);
+    check({403},true,false,false,1048576);
     check({429,429,429},false,false);
     check({401},false,false);
     check({},false,false,true);
@@ -103,8 +105,8 @@ int main(){
         assert(versions.size()==2 && versions[0]==CURL_HTTP_VERSION_2TLS && versions[1]==CURL_HTTP_VERSION_1_1);
     }
     versions.clear();
-    check({403,403,403},true,false);
-    assert(versions.size()==3);
+    check({403},true,false);
+    assert(versions.size()==1);
     for(long v:versions)assert(v==CURL_HTTP_VERSION_2TLS);
     curl_global_cleanup();
 }

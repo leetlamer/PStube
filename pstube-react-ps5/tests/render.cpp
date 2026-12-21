@@ -1,6 +1,8 @@
 #include "../native/react_surface.h"
 #include "../experimental/native-decoder/native_video_navigation.h"
 #include "../experimental/native-decoder/native_jpeg.h"
+#include "../experimental/native-decoder/native_transport_view.h"
+#include "../src/shared/login_qr.h"
 #include <cassert>
 #include <chrono>
 #include <cstdarg>
@@ -85,9 +87,13 @@ int main(int argc,char** argv){
         assert(output[0]==0xff000000 && output[1]==0xff404040 &&
                output[2]==0xffbfbfbf && output[3]==0xffffffff);
     }
+    std::ifstream symbolFile("pstube-ps5/assets/DejaVuSans.ttf",std::ios::binary);
+    const std::vector<unsigned char> symbols((std::istreambuf_iterator<char>(symbolFile)),{});
     Canvas c;assert(c.loadFont("pstube-ps5/assets/NotoSans-Regular.ttf"));assert(c.loadIcons());
+    assert(!symbols.empty() && c.loadSymbolFont(symbols.data()));
     std::vector<uint32_t> pixels(1920*1080);c.surface({pixels.data(),1920,1080,1920});BrowseView v;
-    v.menuItems={Home,Search,Music,Gaming,Live,News,Shorts,Favorites,LocalHistory,Settings,Quit};
+    v.menuItems={Home,Search,Music,Gaming,Live,News,Shorts,Favorites,LocalHistory,Settings,Quit,Sponsor};
+    v.buildLabel="v.2.3.0";
     v.heading="Home";v.controlHint="D-pad  Browse     Cross  Play     Triangle  Search";
     std::vector<std::shared_ptr<Image>> art;
     for(int i=2;i<argc;i++){std::ifstream input(argv[i],std::ios::binary);std::string bytes((std::istreambuf_iterator<char>(input)),{});auto img=decodeThumbnail(bytes);assert(img&&img->width);art.push_back(img);}
@@ -98,6 +104,54 @@ int main(int argc,char** argv){
     assert(pstube_react::initialize(logLine));assert(pstube_react::browse(c,v,-1,0,{}));assert(pixels[0]==0xff101824);
     auto write=[&](std::string suffix){std::ofstream out(std::string(argv[1])+suffix,std::ios::binary);out<<"P6\n1920 1080\n255\n";for(auto p:pixels){char bytes[]={char(p>>16),char(p>>8),char(p)};out.write(bytes,3);}assert(out.good());};
     write("-home.ppm");
+    {
+        auto menu=v;
+        menu.menuItems={Home,Search,Subscriptions,Channels,Playlists,AccountHistory,Liked,Music,
+                        Gaming,Live,News,Shorts,Favorites,LocalHistory,Settings,Quit,Sponsor};
+        menu.sidebar=true;menu.sidebarExpansion=1;menu.menu=Sponsor;
+        assert(std::string(menuLabel(Sponsor))=="Sponsor");
+        assert(pstube_react::browse(c,menu,-1,0,{}));
+        auto versionVisible=[&](int width){
+            int first=width,last=0;
+            for(int y=1042;y<1062;++y)for(int x=0;x<width;++x){
+                if(((pixels[y*1920+x]>>8)&255)>100){first=std::min(first,x);last=std::max(last,x);}
+            }
+            assert(first>5 && last-first>35 && last<width-5 && std::abs(first+last-width)<6);
+        };
+        assert(pixels[1014*1920+22]==0xff203f5c);
+        versionVisible(305);
+        write("-sponsor-menu.ppm");
+        menu.sidebar=false;menu.sidebarExpansion=0;
+        assert(pstube_react::browse(c,menu,-1,0,{}));
+        versionVisible(100);
+        write("-sponsor-collapsed.ppm");
+        menu.sidebar=true;menu.sidebarExpansion=1;
+        drawBrowse(c,menu);
+        assert(pixels[970*1920+40]==0xff203f5c);
+        drawSponsorPage(c);
+        const LoginQr qr("https://github.com/sponsors/leetlamer");
+        assert(qr.valid);
+        for(int y=0;y<495;++y)for(int x=0;x<495;++x){
+            const int i=x/11-4,j=y/11-4;
+            const bool dark=i>=0 && i<LoginQr::size && j>=0 && j<LoginQr::size &&
+                            qr.modules[j*LoginQr::size+i];
+            assert(pixels[(288+y)*1920+712+x]==(dark?0xff000000:0xffffffff));
+        }
+        assert(pixels[980*1920+850]==0xff77ccff);
+        write("-sponsor.ppm");
+        assert(pstube_react::browse(c,menu,-1,0,{}));
+        assert(pixels[1014*1920+22]==0xff203f5c);
+        menu.menu=Home;
+        for(bool yes:{false,true}){
+            assert(pstube_react::browse(c,menu,-1,0,{}));
+            c.drawExitPrompt(yes);
+            assert(pixels[0]==0xff040609);
+            assert(pixels[575*1920+700]==(yes?0xff77ccff:0xff26394d));
+            assert(pixels[575*1920+1000]==(yes?0xff26394d:0xff77ccff));
+            write(yes?"-exit-yes.ppm":"-exit.ppm");
+        }
+        puts("PASS: Sponsor menu, QR pixels and quiet zone, Back, dimmed exit prompt and both focus states");
+    }
     v.selected=20;v.verticalOffset=1;
     assert(pstube_react::browse(c,v,-1,0,{}));write("-centered.ppm");
     std::vector<std::shared_ptr<Image>> portraits;
@@ -175,4 +229,59 @@ int main(int argc,char** argv){
     assert(!scroll);
     write("-information-empty.ppm");
     puts("PASS: video information panel, long text, missing metadata, scrolling and clipping");
+
+    {
+        using namespace pstube_native;
+        assert(playbackChapterTitle(c,"  Café\tby  the\r\nsea  ",25,600)=="Café by the sea");
+        std::string wide;
+        for(int i=0;i<128;++i)wide+="É";
+        const auto clipped=playbackChapterTitle(c,wide,25,320);
+        assert(clipped.size()>3 && clipped.substr(clipped.size()-3)=="…");
+        assert(wide.compare(0,clipped.size()-3,clipped,0,clipped.size()-3)==0);
+        assert((clipped.size()-3)%2==0);
+        assert(int((clipped.size()-3)/2)*c.glyphAdvance(0xc9,25)+c.glyphAdvance(0x2026,25)<=320);
+        constexpr int64_t second=1000000;
+        NativeFeatures.chapters={{2*second,"Leaving the harbour"},
+            {268*second,"First light on the water — Sydney Harbour"},
+            {726*second,std::string(256,'W')},{1112*second,"Back at the café"}};
+        c.surface({pixels.data(),1920,1080,1920});
+        c.rect(0,0,1920,1080,0xff080f18);
+        drawNativeTimeline(c,324*second,1200*second,true);
+        drawNativeTransport(c,false);
+        auto bitmap=pixels;
+        nativeUiRows(bitmap.data(),1920,0,1080);
+        const auto original=bitmap;
+        c.releaseTextCaches();
+        NativeChapterRow row;
+        row.prepare(c,NativeFeatures.chapters);
+        auto check=[&](int64_t position,bool changed){
+            assert(row.update(c,bitmap.data(),pixels.data(),position)==changed);
+            row.draw(c,position);
+            for(size_t i=0;i<bitmap.size();++i){
+                assert(bitmap[i]==nativeUiPixel(pixels[i]));
+                int x=int(i%1920),y=int(i/1920);
+                if(y<888 || y>=914 || x<60 || x>=1860)assert(bitmap[i]==original[i]);
+            }
+        };
+        check(0,false);
+        check(2*second,true);
+        assert(bitmap!=original);
+        check(268*second-1,false);
+        check(268*second,true);
+        check(324*second,false);
+        write("-chapters.ppm");
+        const auto current=bitmap;
+        check(726*second,true);
+        write("-chapters-long.ppm");
+        check(1112*second,true);
+        check(324*second,true);
+        assert(bitmap==current);
+        check(second,true);
+        assert(bitmap==original);
+        NativeFeatures.chapters.clear();
+        row.prepare(c,NativeFeatures.chapters);
+        check(100*second,false);
+        assert(bitmap==original);
+        puts("PASS: chapter typography, UTF-8 ellipsis, boundaries, seek cancellation, cache colour and control spacing");
+    }
 }

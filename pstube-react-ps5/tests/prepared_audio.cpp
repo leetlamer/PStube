@@ -90,7 +90,7 @@ static void decode(HttpRangeReader reader,int seconds){
     std::unique_ptr<YouTubeAudioResources> d;
     assert(prepareAudioDecoder(d,reader,quiet));
     assert(reader.attempts==reader.failures+1);
-    assert(resumeLongAudio(d,reader,59999999,quiet) && !reader.seeks);
+    assert(resumeLongAudio(d,reader,44999999,quiet) && !reader.seeks);
     if(reader.segmented || !d->directMp4)assert(resumeLongAudio(d,reader,600000000,quiet) && !reader.seeks);
     int64_t samples=0;
     int rc;
@@ -138,7 +138,8 @@ int main(int argc,char** argv){
     auto indexed=load(argv[3]),dash=load(argv[4]);
     for(int mode:{0,1,2})testResume(HttpRangeReader{indexed},mode);
     testResume(HttpRangeReader{dash},0);
-    for(auto start:{60000000LL,106717000LL,158906000LL,588440000LL}){
+    for(int mode:{1,2})testResume(HttpRangeReader{indexed},mode,59233000);
+    for(auto start:{45000000LL,55000000LL,59233000LL,59999999LL,60000000LL,65000000LL,106717000LL,158906000LL,588440000LL}){
         testResume(HttpRangeReader{indexed},0,start);
         testResume(HttpRangeReader{dash},0,start);
     }
