@@ -1,5 +1,14 @@
 # PStube changelog
 
+## 2.3.0
+
+- Improved playback performance and stability.
+- Improved recovery when YouTube returns a 403 error during playback or after a long seek.
+- Corrected chapter text and formatting in the playback controls.
+- Refined seeking so holding a direction gradually speeds up the preview.
+- Updated the interface with a loading spinner and a confirmation prompt when you press Back twice.
+- Added a **Sponsor** button to the left menu with a QR code for GitHub Sponsors.
+
 ## 2.2.0
 
 - Stability and performance fixes for video playback, seeking and transitions between videos.

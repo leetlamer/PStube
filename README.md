@@ -1,17 +1,21 @@
 <p align="center"><img src="pstube-ps5/branding/GlossyBluePStubePlayButton.png" alt="PStube" width="180"></p>
 
-# PStube 2.2.0 for PS5
+# PStube 2.3.0 for PS5
 
 Watch Ad Free YouTube on a homebrew-enabled PS5 or PS5 Pro. Browse from the couch, follow live broadcasts and pick up where you left off. PStube runs directly on your console.
 
-**[Download for PS5](https://github.com/leetlamer/PStube/releases/download/v2.2.0/PStube-2.2.0-PS5.zip)** · [All downloads](https://github.com/leetlamer/PStube/releases/tag/v2.2.0) · [Install or upgrade](docs/NATIVE_INSTALL.md) · [Controls](docs/NATIVE_FEATURES.md#controller-shortcuts)
+**[Download for PS5](https://github.com/leetlamer/PStube/releases/download/v2.3.0/PStube-2.3.0-PS5.zip)** · [All downloads](https://github.com/leetlamer/PStube/releases/tag/v2.3.0) · [Install or upgrade](docs/NATIVE_INSTALL.md) · [Controls](docs/NATIVE_FEATURES.md#controller-shortcuts)
 
 Have feedback? Contact me anytime in [#Aus on Discord](https://discord.gg/STHz3MExNa).
 
-## What’s new in 2.2.0
+## What’s new in 2.3.0
 
-- Stability and performance fixes for video playback, seeking and transitions between videos.
-- Added **Clear cache** and **Clear metadata** under **Settings → Storage**. You can clear either one without losing your accounts, favourites, history or settings.
+- Improved playback performance and stability.
+- Improved recovery when YouTube returns a 403 error during playback or after a long seek.
+- Corrected chapter text and formatting in the playback controls.
+- Refined seeking so holding a direction gradually speeds up the preview.
+- Updated the interface with a loading spinner and a confirmation prompt when you press Back twice.
+- Added a **Sponsor** button to the left menu with a QR code for GitHub Sponsors.
 
 ## What you can do with PStube
 
@@ -81,11 +85,11 @@ If the old folder belongs to PStube, back up its `settings/` folder. For a ZIP u
 
 ### ZIP installation
 
-Extract `PStube-2.2.0-PS5.zip` and copy the included `homebrew/PStube` folder into `/data/homebrew/`. Merge with the existing folder and replace the app files. Check that the executable is at `/data/homebrew/PStube/eboot.bin`. Open **PStube v.2.2.0** with a compatible native PS5 homebrew loader. Keep the folder name exactly as shown.
+Extract `PStube-2.3.0-PS5.zip` and copy the included `homebrew/PStube` folder into `/data/homebrew/`. Merge with the existing folder and replace the app files. Check that the executable is at `/data/homebrew/PStube/eboot.bin`. Open **PStube v.2.3.0** with a compatible native PS5 homebrew loader. Keep the folder name exactly as shown.
 
 ### Optional PS5 homebrew PKG
 
-Use the ZIP or the PKG, one at a time. Both have the same title ID. The [2.2.0 PKG](https://github.com/leetlamer/PStube/releases/download/v2.2.0/PStube-2.2.0-PS5.pkg) needs a compatible PS5 homebrew package installer and a writable `/data/homebrew/` directory. Check your download against `SHA256SUMS` on the release page. Back up your settings before changing installation methods.
+Use the ZIP or the PKG, one at a time. Both have the same title ID. The [2.3.0 PKG](https://github.com/leetlamer/PStube/releases/download/v2.3.0/PStube-2.3.0-PS5.pkg) needs a compatible PS5 homebrew package installer and a writable `/data/homebrew/` directory. Check your download against `SHA256SUMS` on the release page. Back up your settings before changing installation methods.
 
 [Changelog](CHANGELOG.md) · [Build instructions](docs/BUILDING.md) · [Third-party credits](pstube-react-ps5/THIRD_PARTY.md) · [License](LICENSE)
 
