@@ -4,8 +4,12 @@ import shutil,subprocess
 app=Path(__file__).resolve().parents[1]
 up=app.parent/'pstube-ps5/experimental/native-decoder'
 inc=app/'experimental/native-decoder'
-out=app/'build/release-2.2.0/host/regressions'
+out=app/'build/release-2.3.0/host/regressions'
 out.mkdir(parents=True,exist_ok=True)
+scale_test=out/'scale-1440'
+subprocess.run(['clang++','-std=c++17','-O2','-Wall','-Wextra','-Werror','-fsanitize=undefined',
+    '-fno-sanitize-recover=all',app/'tests/scale_1440.cpp','-o',scale_test],check=True)
+subprocess.run([scale_test],check=True)
 window_test=out/'playback-window'
 subprocess.run(['clang++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=undefined',
     '-fno-sanitize-recover=all',app/'tests/playback_window.cpp','-o',window_test],check=True)
@@ -63,6 +67,12 @@ subprocess.run(['clang++','-std=c++17','-O1','-Wall','-Wextra','-Werror','-fsani
 subprocess.run([exe],check=True)
 print('PASS: seek preview countdown, hold, release, repeated taps, deadline input and cursor limits')
 
+exe=out/'menu-input'
+subprocess.run(['clang++','-std=c++17','-O1','-Wall','-Wextra','-Werror','-fsanitize=undefined',
+    '-fno-sanitize-recover=all',app/'tests/menu_input.cpp','-o',exe],check=True)
+subprocess.run([exe],check=True)
+print('PASS: remote Back, exit confirmation, modal input, held seek acceleration and direction changes')
+
 exe=out/'audio-index-storage'
 subprocess.run(['clang++','-std=c++17','-O1','-Wall','-Wextra','-Werror','-fsanitize=undefined',
     '-fno-sanitize-recover=all',app/'tests/audio_index_storage.cpp','-lpthread','-o',exe],check=True)
@@ -98,7 +108,7 @@ subprocess.run(['clang++','-std=c++17','-fsanitize=undefined','-fno-sanitize-rec
     app/'tests/video_range_denial.cpp','-I'+str(ffmpeg/'include'),'-L'+str(ffmpeg/'lib'),
     '-lavutil','-lcurl','-o',exe],check=True)
 subprocess.run([exe],check=True)
-print('PASS: repeated HTTP 403, successful range retry, unrelated HTTP errors and cancellation')
+print('PASS: immediate 403 handoff, successful 503 retry, unrelated HTTP errors and cancellation')
 vod=out/'vod-sabr'
 subprocess.run(['clang++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=undefined','-fno-sanitize-recover=all',
     app/'tests/vod_sabr.cpp',app/'src/shared/core.cpp',app/'src/shared/json.cpp','-I'+str(ffmpeg/'include'),

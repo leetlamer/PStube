@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 python3 scripts/smarttube_profiles.py --check
-out=build/release-2.2.0/host
+out=build/release-2.3.0/host
 mkdir -p "$out"
 fixtures=../reference/MediaServiceCore-ea0e04ad45427eff455eb1f2eb1323c697be4e6a/youtubeapi/src/test/resources/player/web
 set -- -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all src/shared/core.cpp src/shared/json.cpp src/shared/tv_oauth.cpp
@@ -10,7 +10,7 @@ clang++ "$@" -DPSTUBE_STORAGE_TEST '-DPSTUBE_ROOT="PStube"' tests/title_storage.
 "$out/title-storage"
 clang++ "$@" tests/smarttube_resolver.cpp -lcurl -lexpat -o "$out/smarttube-resolver"
 "$out/smarttube-resolver" "$fixtures/2025.11.10_player_regular.json" "$fixtures/2025.11.10_player_sabr_only.json"
-clang++ -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/startup_sponsor.cpp -lpthread -o "$out/startup-sponsor"
+clang++ -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/startup_sponsor.cpp src/shared/json.cpp -lpthread -o "$out/startup-sponsor"
 "$out/startup-sponsor"
 clang++ "$@" tests/subscriptions.cpp -o "$out/subscriptions"
 "$out/subscriptions" "$fixtures"/../../browse/tv/*subscriptions*.json
@@ -26,4 +26,6 @@ clang++ -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-reco
 echo "PASS: bounded queue rebuild, other errors, partial acquisition and cleanup"
 clang++ "$@" tests/next_video_preparation.cpp -lpthread -o "$out/next-video"
 "$out/next-video"
-echo "PASS: buffered autoplay preparation, cancellation, invalid response and account isolation"
+echo "PASS: selected and autoplay details, cancellation, invalid response and account isolation"
+clang++ -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/preview_pool.cpp -lcurl -o "$out/preview-pool"
+"$out/preview-pool"

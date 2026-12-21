@@ -10,7 +10,7 @@ REV='08bcab5de76cb7507ecc0bc3e1d4bca9bea13788'
 REF=ROOT/('reference/EVO-PLAYER-PS5-'+REV); NATIVE=REF/'tools/native-app'
 HTTPS=HTTP=BUFFERED=MEDIA=PACED=PRESENT=SUSTAINED=True
 AUDIO=False
-BUILD=APP/'build/release-2.2.0'; OUT=BUILD/'module'; SDK=ROOT/'vendor/ps5-payload-sdk'
+BUILD=APP/'build/release-2.3.0'; OUT=BUILD/'module'; SDK=ROOT/'vendor/ps5-payload-sdk'
 LD=ROOT/'build/tools/ld.lld'
 commands=[]
 def run(args):
@@ -90,6 +90,6 @@ def main():
     (OUT/'sce_module/libc.prx').write_bytes(outputs[0]);shutil.copy2(APP/'sce_sys/icon0.png',OUT/'sce_sys/icon0.png')
     run([tool,'self','--inspect','--in',OUT/'eboot.bin'])
     hashes={str(p.relative_to(BUILD)):hashlib.sha256(p.read_bytes()).hexdigest() for p in (OUT/'eboot.bin',OUT/'sce_module/libc.prx',BUILD/'native-module.elf',BUILD/'main.o')}
-    (BUILD/'manifest.json').write_text(json.dumps({'network_archives':{f.name:hashlib.sha256(f.read_bytes()).hexdigest() for f in (curl,ng)},'reference_commit':REV,'stage':'PStube 2.2.0' if HTTPS else 'unverified repeated-frame timing test' if SUSTAINED else 'rebuilt picture probe; see matching console evidence','deployed':False,'title_registered':False,'title_metadata':'App-owned metadata generated from the existing registered title template' if HTTPS else 'omitted for isolated probe','sha256':hashes,'commands':commands},indent=2))
+    (BUILD/'manifest.json').write_text(json.dumps({'network_archives':{f.name:hashlib.sha256(f.read_bytes()).hexdigest() for f in (curl,ng)},'reference_commit':REV,'stage':'PStube 2.3.0' if HTTPS else 'unverified repeated-frame timing test' if SUSTAINED else 'rebuilt picture probe; see matching console evidence','deployed':False,'title_registered':False,'title_metadata':'App-owned metadata generated from the existing registered title template' if HTTPS else 'omitted for isolated probe','sha256':hashes,'commands':commands},indent=2))
     print('PASS: native release built; container integrity valid. No upload or console execution performed by this script.')
 if __name__=='__main__':main()
