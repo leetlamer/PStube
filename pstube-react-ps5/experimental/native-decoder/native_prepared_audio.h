@@ -95,7 +95,7 @@ inline bool prepareAudioDecoder(std::unique_ptr<YouTubeAudioResources>& decoder,
 // preroll for AAC overlap and resampling. The exact video anchor is known later.
 inline bool resumeLongAudio(std::unique_ptr<YouTubeAudioResources>& decoder,HttpRangeReader& reader,
                             int64_t startUs,Log log){
-    if(startUs<60000000 || reader.isSegmented() || !decoder->directMp4 ||
+    if(startUs<45000000 || reader.isSegmented() || !decoder->directMp4 ||
        decoder->format->nb_streams!=1 || decoder->codec->codec_id!=AV_CODEC_ID_AAC)return true;
     auto* stream=decoder->format->streams[decoder->track];
     if((stream->start_time!=0 && stream->start_time!=AV_NOPTS_VALUE) ||

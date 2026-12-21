@@ -1,7 +1,7 @@
 #pragma once
 #include "next_video_preparation.h"
 #include "live_channel_artwork.h"
-#include "startup_sponsor_request.h"
+#include "opening_sponsor.h"
 namespace pstube_native {
 inline void publishChannelArtwork(DecoderApi& api,const std::string& body,bool cached,Log log){
     constexpr unsigned edge=128;
@@ -27,24 +27,20 @@ inline bool cachePreviewSheet(DecoderApi& api,Log log,const probe::SeekStoryboar
                                 words,storage,{},width,height,false,100,true);
     });
 }
-inline void prepareNativeServices(DecoderApi& api,const YouTubeSelection& source,Log log,int64_t position,NextVideoPreparation* preparation){
+inline void prepareNativeServices(DecoderApi& api,const YouTubeSelection& source,Log log,int64_t position,NextVideoPreparation* preparation,OpeningSponsor* opening){
     const bool newVideo=NativeServiceVideoId!=source.metadata.id;
     if(newVideo){NativeServiceVideoId=source.metadata.id;NativePreparedStoryboard={};NativePreviewImages.clear();NativePreviewSheetUrl.clear();NativePreviewSheetBody.clear();NativeSponsorSegments.clear();NativeSponsorMarkers.clear();NativeSponsorLastEnd=-1;NativeServiceMetadataTried=false;NativeSponsorFetched=false;}
-    StartupGetRequest sponsor(log),preview(log);
-    const bool getSponsor=source.liveUrl.empty() && NativeSponsorEnabled && NativeSponsorCategories && !NativeSponsorFetched;
-    if(getSponsor){
-        NativeSponsorFetched=true;
-        sponsor.start(source.metadata.id,NativeSponsorCategories);
-    }
+    StartupGetRequest preview(log);
+    if(opening && source.liveUrl.empty())opening->begin(source.metadata.id);
     smarttube::PlayerFeatures details;
-    bool prepared=!NativeNextFetched && preparation && preparation->take(source.metadata.id,NativeAccessToken,details);
     auto board=NativePreparedStoryboard.valid()?NativePreparedStoryboard:probe::SeekStoryboard::parse(NativeStoryboardSpec,1024,768,std::max<int64_t>(0,source.durationUs/1000));
     std::string previewUrl;
-    if(newVideo && source.liveUrl.empty() && board.valid() && !NativeNextFetched && !prepared){
+    if(newVideo && source.liveUrl.empty() && board.valid() && !NativeNextFetched){
         previewUrl=board.at(double(std::max<int64_t>(0,position))/1000000).url;
         if(!previewUrl.empty())preview.preview(previewUrl);
     }
     if(!NativeNextFetched){
+        const bool prepared=preparation && preparation->take(source.metadata.id,NativeAccessToken,details);
         NativeNextFetched=true;
         if(prepared || fetchVideoDetails(source.metadata.id,NativeAccessToken,log,details)){
             if(!details.chapters.empty())NativeFeatures.chapters=details.chapters;if(!details.channelName.empty())NativeFeatures.channelName=details.channelName;if(!details.channelId.empty())NativeFeatures.channelId=details.channelId;if(!details.channelIcon.empty())NativeFeatures.channelIcon=details.channelIcon;if(!details.views.empty())NativeFeatures.views=details.views;if(!details.published.empty())NativeFeatures.published=details.published;NativeFeatures.likes=details.likes;NativeFeatures.dislikes=details.dislikes;NativeFeatures.subscribers=details.subscribers;NativeFeatures.reaction=details.reaction;NativeFeatures.subscribed=details.subscribed;NativeFeatures.commentsToken=details.commentsToken;NativeFeatures.chatToken=details.chatToken;}
@@ -81,16 +77,6 @@ inline void prepareNativeServices(DecoderApi& api,const YouTubeSelection& source
                 board.level,board.width,cached,NativePreviewImages.size(),preview.body.size());
         }
     }
-    if(getSponsor){
-        sponsor.finish();
-        smarttube::Json json;
-        std::string error;
-        if(sponsor.ok && smarttube::parseJson(sponsor.body,json,error)){
-            const double duration=double(source.durationUs)/1000000;
-            NativeSponsorSegments=probe::sponsorSkips(json,NativeSponsorCategories,NativeSponsorMinimum,duration);
-            NativeSponsorMarkers=probe::sponsorSkips(json,NativeSponsorCategories,NativeSponsorMinimum,duration,false);
-        }
-        log("native_sponsorblock loaded=%zu enabled=1",NativeSponsorSegments.size());
-    }
+
 }
 }

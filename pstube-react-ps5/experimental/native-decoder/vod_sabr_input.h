@@ -48,7 +48,7 @@ class VodSabrInput {
             SabrReply reply;
             if(!fetched || !reply.parse({buffer.bytes,buffer.size},track,false,audio,true)){
                 protectionStatus=reply.protectionStatus;
-                startDenied=!audio && !initialized && !first.valid && !buffer.size && http==403 && !protectionStatus;
+                denied=!buffer.size && http==403 && !protectionStatus;
                 log("vod_segment_error track=%s http=%ld bytes=%zu part=%u protection=%u",
                     audio?"audio":"video",http,buffer.size,reply.failurePart,reply.protectionStatus);
                 return AVERROR(EIO);
@@ -95,7 +95,7 @@ class VodSabrInput {
         return stop.load()?AVERROR_EXIT:AVERROR(EIO);
     }
 public:
-    bool startDenied=false;
+    bool denied=false;
     unsigned protectionStatus=0;
     static constexpr size_t VideoLimit=16u*1024*1024,AudioLimit=2u*1024*1024;
     bool open(const LiveAdaptiveVideo& offer,bool audioOnly,uint64_t startMs,void* memory,size_t capacity,Log trace){

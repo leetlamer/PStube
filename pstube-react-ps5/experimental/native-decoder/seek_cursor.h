@@ -5,6 +5,10 @@ namespace pstube_native {
 inline int64_t NativeSeekDestination=-1;
 inline bool NativeFastSeek=false;
 inline unsigned NativeQualityDestination=0;
+// Fetch a missing visible sheet sooner. Keep speculative requests conservative.
+inline bool previewDue(uint64_t now,uint64_t since,bool cached){
+    return now>=since && now-since>=(cached?150000u:60000u);
+}
 struct SeekDelay {
     static constexpr uint64_t DelayUs=3000000;
     uint64_t lastInput;
@@ -22,6 +26,10 @@ struct SeekDelay {
 struct SeekCursor {
     int64_t position=0,duration=0;
     explicit SeekCursor(int64_t start,int64_t length):position(boundedSeek(start,length)),duration(length){if(duration<=0)position=std::min<int64_t>(position,43200000000ll);}
-    void move(bool forward,bool fast,bool accelerated=false){int64_t delta=(fast?(accelerated?60000000:30000000):10000000);int64_t limit=duration>0?std::max<int64_t>(0,duration-500000):43200000000ll;position=forward?(delta>=limit-position?limit:position+delta):(position<=delta?0:position-delta);}
+    void move(bool forward,bool fast){
+        const int64_t delta=fast?30000000:10000000;
+        const int64_t limit=duration>0?std::max<int64_t>(0,duration-500000):43200000000ll;
+        position=forward?(delta>=limit-position?limit:position+delta):(position<=delta?0:position-delta);
+    }
 };
 }

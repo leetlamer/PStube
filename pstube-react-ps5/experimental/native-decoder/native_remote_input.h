@@ -3,9 +3,11 @@ namespace pstube_native {
 // Port and CEC field verified against the local PS5 SDL remote backend.
 // Remote failure is optional and never invalidates a working DualSense.
 class NativeRemoteInput {
+    static constexpr unsigned StopCode=25;
     int handle=-1;unsigned previousCode=0;
 public:
     unsigned mediaCode=0;bool connected=false;
+    bool stopPressed()const{return mediaCode==StopCode;}
     void open(Log log){
 #ifdef PS5_PAD_PORT_TYPE_REMOTE_CONTROL
         handle=scePadGetHandle(PS5_USER_ID_SYSTEM,PS5_PAD_PORT_TYPE_REMOTE_CONTROL,0);
@@ -27,7 +29,7 @@ public:
         if(code==18 || code==27 || code==33)buttons|=PS5_PAD_BUTTON_SQUARE;
         if(code==23)buttons|=PS5_PAD_BUTTON_L2;
         if(code==24)buttons|=PS5_PAD_BUTTON_R2;
-        if(code==25)buttons|=PS5_PAD_BUTTON_CIRCLE;
+        if(code==StopCode)buttons|=PS5_PAD_BUTTON_CIRCLE;
         return buttons;
 #else
         (void)log;return 0;

@@ -18,7 +18,7 @@ class HttpRangeReader {
     std::atomic<bool>* externalStop=nullptr;CURL* connection=nullptr;Log log;uint64_t length,position=0,cacheAt=0;size_t cached=0,received=0;
     uint8_t* externalCache=nullptr;uint8_t* cache=nullptr;bool https=false;char redirect[8192]{},url[8192]{},caPath[256]{},agent[1024]{};std::atomic<bool> cancelled{false};bool failed=false,rangeSeen=false,lengthSeen=false;
     bool checksumEnabled=false,checksumSequential=true;uint32_t checksum=0xffffffffu,expectedChecksum=0;uint64_t checksumPosition=0;
-    std::atomic<bool> exhaustedForbidden{false};
+    std::atomic<bool> forbidden{false};
     std::atomic<uint64_t> delivery{0};
     int engine=playbackNetwork::Standard;
     bool http1Fallback=false;
@@ -71,11 +71,12 @@ class HttpRangeReader {
             bool accepted=https && hop<3 && allowedCdn(redirect);log("range_redirect status=%ld hop=%u accepted=%d",response,hop+1,accepted);
             if(!accepted)break;snprintf(url,sizeof(url),"%s",redirect);++hop;continue;}
         if(https && configured && !fullTrust && !cancelled && !received && !response && rc==CURLE_PEER_FAILED_VERIFICATION){fullTrust=true;log("range_trust_fallback full_existing_bundle=1 verification_enabled=1");curl_easy_cleanup(connection);connection=nullptr;continue;}
-        bool httpRetry=response==403 || response==429 || (response>=500 && response<=599);
+        // Repeating an identical refused range delays the player-level refresh.
+        bool httpRetry=response==429 || (response>=500 && response<=599);
         bool emptyMemoryFailure=rc==CURLE_OUT_OF_MEMORY && received==0 && response==0;
         bool h2Fault=engine==playbackNetwork::Http2 && !http1Fallback && playbackNetwork::protocolError(rc);
         bool transportRetry=h2Fault || emptyMemoryFailure || rc==CURLE_COULDNT_RESOLVE_HOST || rc==CURLE_COULDNT_RESOLVE_PROXY || rc==CURLE_OPERATION_TIMEDOUT || rc==CURLE_COULDNT_CONNECT || rc==CURLE_RECV_ERROR || rc==CURLE_SEND_ERROR || rc==CURLE_GOT_NOTHING || rc==CURLE_PARTIAL_FILE;
-        bool retry=https && configured && allowedCdn(url) && !cancelled && (httpRetry || (transportRetry && !headerError));
+        bool retry=response!=403 && https && configured && allowedCdn(url) && !cancelled && (httpRetry || (transportRetry && !headerError));
         if(retry && retries<maxRecoveryRetries){
             if(h2Fault){http1Fallback=true;log("media_protocol_fallback curl_rc=%d",(int)rc);}
             ++retries;++recoveryRetries;log("range_recovery_retry attempt=%u limit=%u status=%ld rc=%d first=%llu bytes=%llu fresh_connection=1",retries,maxRecoveryRetries,response,(int)rc,(unsigned long long)requestAt,(unsigned long long)(requestEnd-requestAt+1));curl_easy_cleanup(connection);connection=nullptr;
@@ -86,7 +87,8 @@ class HttpRangeReader {
         if(!ok){
             if(!cancelled){
                 failed=true;
-                exhaustedForbidden=https && response==403 && !received && maxRecoveryRetries && retries==maxRecoveryRetries;
+                forbidden=https && response==403 && !received && maxRecoveryRetries &&
+                    !(externalStop && externalStop->load());
             }
             log("range_fetch_error rc=%d status=%ld first=%llu last=%llu received=%zu cancelled=%d range_seen=%d length_seen=%d header_error=%u actual_first=%llu actual_last=%llu actual_total=%llu expected_total=%llu",static_cast<int>(rc),response,(unsigned long long)requestAt,(unsigned long long)requestEnd,received,cancelled.load(),rangeSeen,lengthSeen,headerError,(unsigned long long)actualFirst,(unsigned long long)actualLast,(unsigned long long)actualTotal,(unsigned long long)length);return false;}
         if(retries){++recoveredRanges;log("range_recovery_success retries=%u first=%llu",retries,(unsigned long long)requestAt);}
@@ -146,7 +148,7 @@ public:
     uint64_t lastDelivery()const{return delivery.load(std::memory_order_relaxed);}
     bool healthy()const{return !failed;}
     // Published independently of cancellation so playback can start a single refresh.
-    bool videoRangeDenied()const{return exhaustedForbidden;}
+    bool videoRangeDenied()const{return forbidden;}
     void report(){log("range_fetch_timing window_bytes=%zu total_us=%llu max_us=%llu over_100ms=%llu",windowBytes,(unsigned long long)fetchUs,(unsigned long long)maxFetchUs,(unsigned long long)slowFetches);log("range_recovery_result limit=%u retries=%llu recovered_ranges=%llu",maxRecoveryRetries,(unsigned long long)recoveryRetries,(unsigned long long)recoveredRanges);if(checksumEnabled)log("range_sequential_crc ok=%d bytes=%llu crc32=%08x expected=%08x",checksumOkay(),(unsigned long long)checksumPosition,checksum^0xffffffffu,expectedChecksum);log("range_reader_result ok=%d cancelled=%d requests=%llu wire_bytes=%llu delivered_bytes=%llu seeks=%llu cache_hits=%llu cache_capacity=%zu source_bytes=%llu",!failed,cancelled.load(),(unsigned long long)requests,(unsigned long long)wireBytes,(unsigned long long)delivered,(unsigned long long)seeks,(unsigned long long)hits,windowBytes,(unsigned long long)length);}
     static int avRead(void* p,uint8_t* bytes,int n){return static_cast<HttpRangeReader*>(p)->read(bytes,n);}
     static int64_t avSeek(void* p,int64_t offset,int whence){return static_cast<HttpRangeReader*>(p)->seek(offset,whence);}

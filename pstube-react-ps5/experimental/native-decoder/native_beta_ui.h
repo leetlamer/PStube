@@ -1,6 +1,7 @@
 #pragma once
 #include "../../src/shared/app_storage.h"
 #include "navigation_repeat.h"
+#include "native_menu_input.h"
 #include "../../src/shared/app_ui.h"
 #include "native_ui_font.h"
 #include <memory>
@@ -298,7 +299,7 @@ inline bool runNativeBetaUi(DecoderApi& api,NativePresenter& presenter,NativeCon
     probe::NetworkPreferences networkPreferences;if(!nativeNetworkStartup(networkPreferences,canvas,presenter,controls,log))return false;
     probe::BetaAccount account([&](const smarttube::Request& request,size_t limit){return nativeAccountFetch(request,limit,log);},false);
     NativeFeatureUi featureUi(account,canvas,presenter,controls,log,clockUs);NativeFeatureHandler=NativeFeatureUi::action;NativeFeatureContext=&featureUi;NativeReadMenu=+[](void* p,uint32_t& buttons){return static_cast<NativeControls*>(p)->readMenu(buttons);};NativeReadMenuContext=&controls;
-    smarttube::BrowseView view;view.accountImageSize=88;view.accountImageRound=true;view.guestOnly=false;view.buildLabel="PStube 2.2.0";view.menuItems={smarttube::Home,smarttube::Search,smarttube::Subscriptions,smarttube::Channels,smarttube::Playlists,smarttube::AccountHistory,smarttube::Liked,smarttube::Music,smarttube::Gaming,smarttube::Live,smarttube::News,smarttube::Shorts,smarttube::Favorites,smarttube::LocalHistory,smarttube::Settings,smarttube::Quit};view.controlHint="D-pad Browse · CROSS Play · SQUARE Favorite · TRIANGLE Search · LEFT Menu · OPTIONS Exit";view.sidebar=false;view.library=&library;
+    smarttube::BrowseView view;view.accountImageSize=88;view.accountImageRound=true;view.guestOnly=false;view.buildLabel="v.2.3.0";view.menuItems={smarttube::Home,smarttube::Search,smarttube::Subscriptions,smarttube::Channels,smarttube::Playlists,smarttube::AccountHistory,smarttube::Liked,smarttube::Music,smarttube::Gaming,smarttube::Live,smarttube::News,smarttube::Shorts,smarttube::Favorites,smarttube::LocalHistory,smarttube::Settings,smarttube::Quit,smarttube::Sponsor};view.controlHint="D-pad Browse · CROSS Play · SQUARE Favorite · TRIANGLE Search · LEFT Menu · OPTIONS Exit";view.sidebar=false;view.library=&library;
     std::unique_ptr<NativeChannelDirectory> directory;std::unique_ptr<NativeCatalogJob> catalog;std::unique_ptr<NativeThumbnailJob> thumbnails;smarttube::Keyboard keyboard;bool typing=false,settings=false;int settingsGroup=-1;unsigned settingsCard=0;unsigned setting=0,quality=library.preferences.height==1080?1080:library.preferences.height==1440?1440:2160;uint32_t previous=0;NavigationRepeat navigationRepeat;size_t thumbnailWindow=SIZE_MAX,thumbnailShelf=SIZE_MAX;unsigned uiFrames=0;uint64_t selectedAt=clockUs(),lastDraw=0;bool allOk=true;
     bool subscriptionPage=false;smarttube::Request pageRequest;std::string feedToken;std::set<std::string> usedTokens;bool appending=false;size_t appendRow=SIZE_MAX;
     uint64_t channelDue=0;size_t avatarWindow=SIZE_MAX,avatarEnd=0;bool channelImagesDirty=false;
@@ -402,6 +403,8 @@ inline bool runNativeBetaUi(DecoderApi& api,NativePresenter& presenter,NativeCon
     }
     section(smarttube::Home,"");if(!controls.readMenu(previous))return false;
     bool accountRequested=false;
+    ExitPrompt exitPrompt;
+    bool sponsorPage=false;
     for(;;){
         if(directory){
             bool finished=directory->done.load();
@@ -455,16 +458,37 @@ inline bool runNativeBetaUi(DecoderApi& api,NativePresenter& presenter,NativeCon
             }
         }
         lastInputPoll=pollTime;
-        uint32_t buttons=0;if(!controls.readMenu(buttons)){allOk=false;break;}uint32_t pressed=buttons&~previous;previous=buttons;if(typing || view.sidebar || !settings){
+        uint32_t buttons=0;if(!controls.readMenu(buttons)){allOk=false;break;}
+        uint32_t pressed=buttons&~previous;
+        previous=buttons;
+        const bool canExit=!sponsorPage && !typing && (view.sidebar || !settings || settingsGroup<0) &&
+                           !controls.remoteStopPressed();
+        const auto exitAction=exitPrompt.update(pressed,pollTime,canExit);
+        if(!sponsorPage && exitAction==ExitPrompt::Result::Pass && (typing || view.sidebar || !settings)){
             uint32_t repeat=PS5_PAD_BUTTON_UP|PS5_PAD_BUTTON_DOWN;
             if(typing && keyboard.editing)repeat|=PS5_PAD_BUTTON_LEFT|PS5_PAD_BUTTON_RIGHT;
             pressed|=navigationRepeat.update(buttons&repeat,clockUs());
         }else navigationRepeat.reset();
-        if(!view.status.empty() && (pressed&(PS5_PAD_BUTTON_UP|PS5_PAD_BUTTON_DOWN|PS5_PAD_BUTTON_LEFT|PS5_PAD_BUTTON_RIGHT|PS5_PAD_BUTTON_L1|PS5_PAD_BUTTON_R1))){
+        if(!sponsorPage && exitAction==ExitPrompt::Result::Pass && !view.status.empty() && (pressed&(PS5_PAD_BUTTON_UP|PS5_PAD_BUTTON_DOWN|PS5_PAD_BUTTON_LEFT|PS5_PAD_BUTTON_RIGHT|PS5_PAD_BUTTON_L1|PS5_PAD_BUTTON_R1))){
             view.status.clear();
         }
-        if(pressed&PS5_PAD_BUTTON_OPTIONS)break;
-        if(typing){
+        if(sponsorPage){
+            if(closeSponsorPage(pressed)){
+                sponsorPage=false;
+            }else{
+                // The static page only needs one frame. Keep polling input and background jobs.
+                sceKernelUsleep(5000);
+                continue;
+            }
+        }else if(exitAction!=ExitPrompt::Result::Pass){
+            if(exitAction==ExitPrompt::Result::Opened)log("native_exit_prompt opened=1");
+            if(exitAction==ExitPrompt::Result::Cancelled)log("native_exit_prompt cancelled=1");
+            if(exitAction==ExitPrompt::Result::Confirmed){
+                log("native_ui_quit source=double_back cleanup=normal");
+                break;
+            }
+        }else if(pressed&PS5_PAD_BUTTON_OPTIONS)break;
+        else if(typing){
             if(pressed&PS5_PAD_BUTTON_CIRCLE){
                 if(keyboard.back())typing=false;
             }else{
@@ -489,8 +513,15 @@ inline bool runNativeBetaUi(DecoderApi& api,NativePresenter& presenter,NativeCon
         }
         else if(view.sidebar){int at=0;for(size_t i=0;i<view.menuItems.size();++i)if(view.menuItems[i]==view.menu)at=static_cast<int>(i);
             if(pressed&PS5_PAD_BUTTON_UP){if(view.menu<0 && !view.menuItems.empty())view.menu=view.menuItems.back();else if(at==0)view.menu=-1;else {--at;view.menu=view.menuItems[at];}}if(pressed&PS5_PAD_BUTTON_DOWN){at=view.menu<0?0:(at+1)%view.menuItems.size();view.menu=view.menuItems[at];}
-            if(pressed&PS5_PAD_BUTTON_CROSS){if(view.menu==smarttube::Quit){log("native_ui_quit source=sidebar cleanup=normal");break;}if(view.menu<0){accountRequested=true;}else if(view.menu==smarttube::Search){openSearch();}else section(view.menu,"");if(!typing)view.sidebar=false;}
-            if(pressed&(PS5_PAD_BUTTON_RIGHT|PS5_PAD_BUTTON_CIRCLE)){view.menu=activeMenu;view.sidebar=false;log("native_ui_navigation return_to_content=1 reload=0 active=%d images=%zu",activeMenu,view.thumbnails.size());}
+            if(pressed&PS5_PAD_BUTTON_CROSS){
+                if(view.menu==smarttube::Quit){log("native_ui_quit source=sidebar cleanup=normal");break;}
+                if(view.menu==smarttube::Sponsor)sponsorPage=true;
+                else if(view.menu<0)accountRequested=true;
+                else if(view.menu==smarttube::Search)openSearch();
+                else section(view.menu,"");
+                if(!typing && !sponsorPage)view.sidebar=false;
+            }
+            if(!sponsorPage && (pressed&(PS5_PAD_BUTTON_RIGHT|PS5_PAD_BUTTON_CIRCLE))){view.menu=activeMenu;view.sidebar=false;log("native_ui_navigation return_to_content=1 reload=0 active=%d images=%zu",activeMenu,view.thumbnails.size());}
          }else if(settings){
             if(settingsGroup<0){if(pressed&(PS5_PAD_BUTTON_LEFT|PS5_PAD_BUTTON_RIGHT))settingsCard=moveSettingsCard(settingsCard,0);
                 if(pressed&PS5_PAD_BUTTON_UP)settingsCard=moveSettingsCard(settingsCard,-1);
@@ -554,7 +585,11 @@ inline bool runNativeBetaUi(DecoderApi& api,NativePresenter& presenter,NativeCon
                     auto state=!checkServer && video.badge=="UPCOMING"?smarttube::BroadcastState::Upcoming:smarttube::BroadcastState::Unknown;
                     checkServer=false;
                     if(state==smarttube::BroadcastState::Unknown){
-                    if(!presenter.beginBetaUi(canvas)){allOk=false;ok=false;break;}smarttube::drawLoading(canvas,video,"Loading Video");if(!presenter.finishBetaUi()){allOk=false;ok=false;break;}
+                    if(!presenter.beginBetaUi(canvas) || !presenter.beginLoading()){allOk=false;ok=false;break;}
+                    struct LoadingScope {
+                        NativePresenter& presenter;
+                        ~LoadingScope(){presenter.endLoading();}
+                    } loadingScope{presenter};
                     if(!account.authorizePlayback(NativeAccessToken)){
                         resetTvPlaybackSession();
                         NativePlaybackError="Could not refresh the selected account. Try again from Accounts.";
@@ -572,7 +607,11 @@ inline bool runNativeBetaUi(DecoderApi& api,NativePresenter& presenter,NativeCon
                            item.badge!="Live" && item.badge!="LIVE NOW")candidate=item.id;
                     }
                     preparation.plan(candidate);
+                    if(!liveSelection && validTestVideoId(video.id.c_str()) &&
+                       (NativeFeaturesVideoId!=video.id || !NativeNextFetched))
+                        preparation.beginSelected(video.id,NativeAccessToken);
                     ok=probeRealYouTube(api,presenter,log,clockUs,false,quality,resume,&resume,video.id.c_str(),liveSelection,video.playbackPlaylistId,&preparation);
+                    if(!presenter.endLoading())ok=false;
                     preparation.finish(ok && NativePlaybackCompleted && NativeEndMode==0 &&
                                        dialogs.navigation.destination==SIZE_MAX && NativeOpenChannel.empty());
                     dialogs.finishChannelArtwork();controls.setVideoNavigation(nullptr);
@@ -613,7 +652,8 @@ inline bool runNativeBetaUi(DecoderApi& api,NativePresenter& presenter,NativeCon
             }
             int selectedSetting=settingsGroup<0?int(settingsCard):int(setting);
             if(typing)keyboard.sheetProgress=keyboardMotion.step(keyboard.editing?1:0,double(now)/1000000);
-            if(!pstube_react::browse(canvas,view,settingsGroup,selectedSetting,settingRows,typing?&keyboard:nullptr)){
+            if(sponsorPage)smarttube::drawSponsorPage(canvas);
+            else if(!pstube_react::browse(canvas,view,settingsGroup,selectedSetting,settingRows,typing?&keyboard:nullptr)){
                 if(typing)smarttube::drawKeyboard(canvas,keyboard);
                 else smarttube::drawBrowse(canvas,view);
                 if(!typing && settings && !view.sidebar){
@@ -625,6 +665,7 @@ inline bool runNativeBetaUi(DecoderApi& api,NativePresenter& presenter,NativeCon
                     }
                 }
             }
+            if(exitPrompt.open())canvas.drawExitPrompt(exitPrompt.yesSelected());
             const uint64_t drawUs=clockUs()-now;
             renderTotalUs+=drawUs;renderPeakUs=std::max(renderPeakUs,drawUs);
             if(++renderSamples==300){

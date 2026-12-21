@@ -13,7 +13,11 @@ inline std::string NativeAccessToken,NativePlaybackError,NativeStoryboardSpec,Na
 inline bool NativeRequestedVideoLive=false;
 inline smarttube::Video NativeLastVideoInfo;
 struct FileVideoTrack {VideoFormat format;std::string url;uint64_t bytes=0;bool hdr=false;};
-struct YouTubeSelection {bool accountMedia=false;LiveAdaptiveVideo vodSegments;std::vector<FileVideoTrack> fileTracks;std::vector<LiveAdaptiveVideo> liveTracks;smarttube::Request liveInventoryRequest;std::shared_ptr<CURL> liveInventoryConnection;LiveAdaptiveVideo adaptiveLive,directLive,intermediateLive;std::vector<std::pair<std::string,std::string>> liveDash;unsigned livePlaylistEdge=0,awaitingLiveHeight=0;bool hdr10=false;smarttube::Video metadata;std::string description,storyboard,liveUrl,historyPlaybackUrl,historyWatchUrl;std::string videoUrl,audioUrl,agent;uint64_t videoBytes=0,audioBytes=0;int width=0,height=0,fps=0,videoItag=0,audioItag=0;int64_t durationUs=0;};
+struct ReloadSource {
+    smarttube::Client previous=smarttube::Tv;
+    bool beforePlayback=false,accountMedia=false;
+};
+struct YouTubeSelection {smarttube::Client issuer=smarttube::Tv;bool accountMedia=false;LiveAdaptiveVideo vodSegments;std::vector<FileVideoTrack> fileTracks;std::vector<LiveAdaptiveVideo> liveTracks;smarttube::Request liveInventoryRequest;std::shared_ptr<CURL> liveInventoryConnection;LiveAdaptiveVideo adaptiveLive,directLive,intermediateLive;std::vector<std::pair<std::string,std::string>> liveDash;unsigned livePlaylistEdge=0,awaitingLiveHeight=0;bool hdr10=false;smarttube::Video metadata;std::string description,storyboard,liveUrl,historyPlaybackUrl,historyWatchUrl;std::string videoUrl,audioUrl,agent;uint64_t videoBytes=0,audioBytes=0;int width=0,height=0,fps=0,videoItag=0,audioItag=0;int64_t durationUs=0;};
 inline void retainLiveDash(YouTubeSelection& source,const smarttube::PlayerInfo& info,const smarttube::Request& request){
     if(info.status!="OK" || !info.live || !safeDashUrl(info.dash) || source.liveDash.size()>=3)return;
     for(const auto& offer:source.liveDash)if(offer.first==info.dash)return;
@@ -176,6 +180,7 @@ inline bool loadSmartTubeFormats(YouTubeSelection& selection,Log log,const char*
         v,a,signature,maxVp9Height,hdrStreams,maxHeight,directUrls,listedVp9,listedAudio,
         nativeGoogleMediaOrigin(info.sabr),!info.sabrConfig.empty(),!info.dash.empty());
     YouTubeSelection candidate;
+    candidate.issuer=client;
     candidate.accountMedia=authenticated;
     if(v<0 || a<0){
         chooseSabrPair(candidate.vodSegments,info,request,maxHeight,true);
@@ -210,7 +215,7 @@ inline bool loadSmartTubeFormats(YouTubeSelection& selection,Log log,const char*
     log("youtube_selected video_itag=%d audio_itag=%d width=%d height=%d fps=%d video_bytes=%llu audio_bytes=%llu",video.itag,audio.itag,video.width,video.height,video.fps,(unsigned long long)candidate.videoBytes,(unsigned long long)candidate.audioBytes);if(candidate.height>selection.height || (candidate.height==selection.height && candidate.fps>selection.fps))selection=std::move(candidate);
     if(selection.height>0){error.clear();if(refresh)return true;if(NativeBrandingTitles.count(selection.metadata.id))selection.metadata.title=NativeBrandingTitles[selection.metadata.id];NativeLastVideoInfo=selection.metadata;NativeVideoDescription=selection.description;updateNativeStoryboard(selection);return true;}return false;
 }
-inline bool resolveYouTube(YouTubeSelection& selection,Log log,const char* videoId="aqz-KE-bpKQ",unsigned maxHeight=1440,const std::string& playlistId={},RefreshContext* refresh=nullptr){
+inline bool resolveYouTube(YouTubeSelection& selection,Log log,const char* videoId="aqz-KE-bpKQ",unsigned maxHeight=1440,const std::string& playlistId={},RefreshContext* refresh=nullptr,const ReloadSource* reload=nullptr){
     if(!validTestVideoId(videoId)){selection={};return false;}
     const bool signedIn=!(refresh?refresh->token:NativeAccessToken).empty();
     auto& guest=refresh?refresh->guest:GuestPlayback;
@@ -218,6 +223,7 @@ inline bool resolveYouTube(YouTubeSelection& selection,Log log,const char* video
     auto& identity=signedIn?account:guest;
     auto* cancel=refresh?&refresh->cancelled:nullptr;
     auto screen=refresh?refresh->screen:NativeLiveScreen;
+    if(reload && reload->accountMedia && !signedIn)return false;
     PlaybackTvSession cookies(signedIn);
     auto primary=identity.prepare(log,cookies.handle,playlistId,cancel,screen);
     smarttube::PlaybackContext publicMedia;
@@ -225,9 +231,24 @@ inline bool resolveYouTube(YouTubeSelection& selection,Log log,const char* video
     // Reuse only the public player connection for sequential profile attempts.
     // Account cookies and authenticated calls keep their separate lifetime.
     std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> publicConnection(nullptr,curl_easy_cleanup);
-    return identity.clients.firstPlayable(signedIn,[&](smarttube::Client client){
+    // SmartTube distinguishes a failure before the first picture from an
+    // interrupted playable stream. Keep recovery local to this selection.
+    auto retryOrder=identity.clients;
+    if(reload && !signedIn)retryOrder.recent=reload->previous;
+    auto& order=reload?retryOrder:identity.clients;
+    return order.firstPlayable(signedIn,[&](smarttube::Client client){
         if(cancel && cancel->load())return smarttube::Lookup::Stop;
         const bool publicFallback=signedIn && !smarttube::supportsAccount(client);
+        if(reload){
+            // Keep the normal account checks, including when the original
+            // selection was a public fallback. Never downgrade account media.
+            if(reload->accountMedia && publicFallback)return smarttube::Lookup::Stop;
+            const bool sameViewer=reload->accountMedia==(signedIn && !publicFallback);
+            if(reload->beforePlayback && client==reload->previous && sameViewer){
+                log("vod_reload next_client=1 prior=%s",smarttube::clientTag(client));
+                return smarttube::Lookup::NextClient;
+            }
+        }
         if(publicFallback && !preparedPublic){
             // Separate page, visitor and playback nonce. Never forward a linked
             // playlist, cookie jar or bearer token to a public media profile.
@@ -244,7 +265,7 @@ inline bool resolveYouTube(YouTubeSelection& selection,Log log,const char* video
         bool ok=loadSmartTubeFormats(selection,log,videoId,maxHeight,playback,
                                      client,outcome,visitor,publicFallback?nullptr:cookies.handle,
                                      publicRequest?publicConnection.get():nullptr,refresh);
-        if(ok && publicFallback)guest.clients.recent=client;
+        if(ok && publicFallback && !reload)guest.clients.recent=client;
         log("smarttube_lookup client=%s playable=%d next=%d public_fallback=%d",smarttube::clientTag(client),ok,
             !ok && outcome==smarttube::Lookup::NextClient,publicFallback);
         return ok?smarttube::Lookup::Playable:outcome;

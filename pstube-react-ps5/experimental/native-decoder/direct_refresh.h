@@ -8,6 +8,7 @@ namespace pstube_native {
 class DirectRefresh {
     struct Job {
         RefreshContext context;
+        ReloadSource reload;
         std::string video,playlist;
         Log log=nullptr;
         unsigned ceiling=0;
@@ -20,7 +21,7 @@ class DirectRefresh {
     static void* entry(void* opaque){
         auto& task=*static_cast<Job*>(opaque);
         task.resolved=resolveYouTube(task.selection,task.log,task.video.c_str(),task.ceiling,
-                                     task.playlist,&task.context);
+                                     task.playlist,&task.context,&task.reload);
         return nullptr;
     }
 public:
@@ -33,6 +34,7 @@ public:
         if(!job)return;
         auto& issuing=current.accountMedia?job->context.account:job->context.guest;
         issuing.cache.nextRefresh=0;
+        job->reload={current.issuer,false,current.accountMedia};
         job->video=current.metadata.id;
         job->playlist=playlist;
         job->ceiling=ceiling;
@@ -53,6 +55,7 @@ public:
     bool available()const{return job && !running;}
     bool take(YouTubeSelection& result){
         if(!available())return false;
+        attempted=false;
         auto task=std::move(job);
         if(task->context.token!=NativeAccessToken)return false;
         if(!task->resolved){

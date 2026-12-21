@@ -51,6 +51,7 @@ public:
     void setDialogs(int (*seek)(void*,bool,bool),int (*options)(void*,bool),void* context){seekDialog=seek;optionsDialog=options;dialogContext=context;if(!context){setVideoNavigation(nullptr);transportUi=nullptr;pollArtwork=nullptr;automaticControl=nullptr;transportOpen=false;}}
     bool readState(uint32_t& buttons){PS5_PadData state{};int rc=handle>=0?scePadReadState(handle,&state):-1;buttons=remote.read(log);if(rc>=0 && state.connected)buttons|=state.buttons;else if(!remote.connected){failed=true;log("input_unavailable pad_rc=0x%08x remote_connected=0",unsigned(rc));return false;}return true;}
     bool readMenu(uint32_t& buttons){return readState(buttons);}
+    bool remoteStopPressed()const{return remote.stopPressed();}
     void enableSeeking(){seekingEnabled=true;}
     NativeControls(Log l,uint64_t (*timer)()):log(l),clockUs(timer){}
     ~NativeControls(){close();}

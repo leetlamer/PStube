@@ -28,6 +28,28 @@ inline bool previewNv12(const uint8_t* source,size_t bytes,unsigned width,unsign
             for(unsigned x=0;x<width;x+=2){unsigned u=chroma[x],v=chroma[x+1];row[x]=previewRgb(luma[x],u,v);row[x+1]=previewRgb(luma[x+1],u,v);}}
         return true;
     }
+    // Exact nearest-neighbour 3:2 expansion for 1440p SDR on a UHD display.
+    // Only reuse a row written by this worker, even at an odd split.
+    if(width==2560 && height==1440 && outWidth==3840 && outHeight==2160){
+        const uint8_t* uv=source+size_t(pitch)*height;
+        for(unsigned y=beginRow;y<endRow;++y){
+            uint32_t* row=output+size_t(y)*outWidth;
+            if(y>beginRow && y%3==1){
+                memcpy(row,row-outWidth,outWidth*sizeof(*row));
+                continue;
+            }
+            const unsigned sy=y*2/3;
+            const uint8_t* luma=source+size_t(sy)*pitch;
+            const uint8_t* chroma=uv+size_t(sy/2)*pitch;
+            for(unsigned x=0;x<width;x+=2){
+                const unsigned u=chroma[x],v=chroma[x+1];
+                row[0]=row[1]=previewRgb(luma[x],u,v);
+                row[2]=previewRgb(luma[x+1],u,v);
+                row+=3;
+            }
+        }
+        return true;
+    }
     const auto fit=previewRect(width,height,outWidth,outHeight);
     unsigned sourceX[3840];for(unsigned x=0;x<fit.w;++x)sourceX[x]=uint64_t(x)*width/fit.w;
     const uint8_t* uv=source+size_t(pitch)*height;

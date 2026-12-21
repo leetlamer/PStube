@@ -195,12 +195,12 @@ int main(int argc,char** argv) {
 #else
     bool decode=true;
     for(int i=1;i<argc;++i) if(strcmp(argv[i],"--decode")==0) decode=true;
-    logFile=appStorage::startLog(PSTUBE_LOGS "/pstube-v2.2.0.log",
-        PSTUBE_LOGS "/pstube-v2.2.0.previous.log");
+    logFile=appStorage::startLog(PSTUBE_LOGS "/pstube-v2.3.0.log",
+        PSTUBE_LOGS "/pstube-v2.3.0.previous.log");
     const int rotationError=logFile?0:errno;
-    if(!logFile)logFile=appStorage::writeFile(PSTUBE_LOGS "/pstube-v2.2.0.fallback.log");
+    if(!logFile)logFile=appStorage::writeFile(PSTUBE_LOGS "/pstube-v2.3.0.fallback.log");
     const int logError=logFile?0:errno;
-    note("PStube 2.2.0 launch storage_ready=%d rotation_errno=%d",storageReady,rotationError);
+    note("PStube 2.3.0 launch storage_ready=%d rotation_errno=%d",storageReady,rotationError);
     if(!logFile) note("log_open_failed errno=%d continuing_with_kernel_log=1",logError);
     note("PStube Native Probe 1.08 process=registered_native_title mode=picture software_fallback=0");
     int user=-1;int init=sceUserServiceInitialize(nullptr);int status=sceUserServiceGetInitialUser(&user);

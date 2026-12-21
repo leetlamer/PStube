@@ -3,6 +3,7 @@
 #include "../../src/seek_preview.h"
 #include "native_jpeg.h"
 #include "seek_cursor.h"
+#include "native_menu_input.h"
 #include "native_preview_pixels.h"
 #include "native_preview_request.h"
 namespace pstube_native {
@@ -64,7 +65,10 @@ public:
         int64_t lastPosition=cursor.position;
         unsigned index=UINT32_MAX;std::string readyUrl;std::shared_ptr<smarttube::Image> image;
         auto storage=std::make_shared<DirectVideoRangeCache>(api,log);bool imageStorage=storage->open(524288);
-        uint32_t previous=0;if(!controls.readMenu(previous))return -1;uint64_t now=clockUs(),lastDraw=0,heldSince=now,repeatAt=now+400000;uint32_t heldTrigger=previous&(PS5_PAD_BUTTON_L2|PS5_PAD_BUTTON_R2);int result=0;
+        uint32_t previous=0;if(!controls.readMenu(previous))return -1;
+        uint64_t now=clockUs(),lastDraw=0;
+        SeekRepeat repeat(previous,now);
+        int result=0;
         SeekDelay delay(now,previous!=0);
         log("native_seek_ui begin=1 fast=%d storyboard=%d position_us=%lld",fast,storyboard.valid(),(long long)cursor.position);
         for(;;){now=clockUs();uint32_t buttons=0;if(!controls.readMenu(buttons)){result=-1;break;}uint32_t pressed=buttons&~previous;previous=buttons;
@@ -76,11 +80,10 @@ public:
                 result=cursor.position>=presenter.playerPosition()?2:3;
                 break;
             }
-            if(pressed&(PS5_PAD_BUTTON_LEFT|PS5_PAD_BUTTON_RIGHT))cursor.move((pressed&PS5_PAD_BUTTON_RIGHT)!=0,false);
-            if(pressed&(PS5_PAD_BUTTON_L2|PS5_PAD_BUTTON_R2))cursor.move((pressed&PS5_PAD_BUTTON_R2)!=0,true);
-            uint32_t trigger=buttons&(PS5_PAD_BUTTON_L2|PS5_PAD_BUTTON_R2);
-            if(trigger!=heldTrigger){heldTrigger=trigger;heldSince=now;repeatAt=now+400000;}
-            if(trigger && now>=repeatAt){cursor.move((trigger&PS5_PAD_BUTTON_R2)!=0,true,now-heldSince>2000000);repeatAt=now+250000;}
+            if(const uint32_t step=repeat.update(buttons,now)){
+                cursor.move((step&(PS5_PAD_BUTTON_RIGHT|PS5_PAD_BUTTON_R2))!=0,
+                            (step&(PS5_PAD_BUTTON_L2|PS5_PAD_BUTTON_R2))!=0);
+            }
             auto frame=storyboard.at(double(cursor.position)/1000000);
             // Keep an in-flight prefetch when the cursor moves onto that sheet.
             // A new foreground miss always takes priority over speculative work.
@@ -106,7 +109,7 @@ public:
                 request.joinReady();
             }
             auto sheet=NativePreviewImages.use(frame.url);
-            if(!frame.url.empty() && !request.busy() && now-pendingSince>=150000){
+            if(!frame.url.empty() && !request.busy() && previewDue(now,pendingSince,bool(sheet))){
                 std::string next;
                 if(!sheet && failedUrl!=frame.url)next=frame.url;
                 else if(sheet && !checkedNeighbor){

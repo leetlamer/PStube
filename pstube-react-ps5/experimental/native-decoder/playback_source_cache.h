@@ -1,10 +1,10 @@
 #pragma once
 #include "smarttube_resolver.h"
 #include "direct_refresh.h"
+#include "vod_refusal.h"
 #include <string_view>
 
 namespace pstube_native {
-enum class VideoDenial { None, Forbidden, CanRefresh, BeforePlayback, SegmentStart };
 
 // SmartTube validates format freshness before reuse. Direct URLs in this
 // port can carry an explicit Unix expiry. Treat absent/unknown values as
@@ -48,9 +48,22 @@ struct PlaybackSourceCache {
     YouTubeSelection entries[3];
     bool ready[3]{};
     bool refreshUsed=false,allowLowerReplacement=false;
-    std::string rejectedUrl;
+    std::string rejectedUrl,rejectedAudio;
+    unsigned refreshCount=0;
+    int64_t lastRefreshPlayedUs=0;
+
+    // One refresh per interruption. Only actual presented time earns another
+    // attempt, so seeks and a looping startup failure cannot reset the limit.
+    void observePlayback(int64_t playedUs){
+        if(refreshUsed && refreshCount<3 && playedUs>=lastRefreshPlayedUs &&
+           playedUs-lastRefreshPlayedUs>=60000000 && rejectedUrl.empty() && rejectedAudio.empty()){
+            refreshUsed=false;
+            allowLowerReplacement=false;
+        }
+    }
     int preferredItag=0,alternateCeiling=0;
-    bool refreshingSegments=false,originalAccount=false;
+    bool refreshingSegments=false;
+    ReloadSource reload;
 
     // A new URL for the same representation failed at exactly the same byte
     // range in opt4. In Automatic, a mid-stream refresh can use another VP9
@@ -89,22 +102,29 @@ struct PlaybackSourceCache {
     }
 
     bool requestRefresh(VideoDenial denial,const YouTubeSelection& current,bool stopped,
-                        bool closed,int64_t lastPresented,int64_t& position,bool automatic=false){
+                        bool closed,int64_t lastPresented,int64_t& position,bool automatic=false,
+                        VodRefusal refused={true,false},int64_t playedUs=0,int64_t seekFrom=-1){
         const bool starting=denial==VideoDenial::BeforePlayback && lastPresented<0 && position>=0;
-        const bool playing=denial==VideoDenial::CanRefresh && lastPresented>=0;
-        const bool segment=denial==VideoDenial::SegmentStart && lastPresented<0 && position>=0;
-        if((!starting && !playing && !segment) || refreshUsed || stopped || !closed ||
+        const bool playing=(denial==VideoDenial::CanRefresh || denial==VideoDenial::SegmentPlaying) && lastPresented>=0;
+        const bool segment=denial==VideoDenial::SegmentStart || denial==VideoDenial::SegmentPlaying;
+        const bool segmentStart=denial==VideoDenial::SegmentStart && lastPresented<0 && position>=0;
+        if((!starting && !playing && !segmentStart) || !refused.any() || refreshUsed || refreshCount>=3 || stopped || !closed ||
            !current.liveUrl.empty() || segment!=bool(current.vodSegments.sabr.itag))return false;
         const auto& url=segment?current.vodSegments.url:current.videoUrl;
-        if(url.empty())return false;
+        if(url.empty() || (!segment && refused.audio && current.audioUrl.empty()))return false;
         refreshUsed=true;
+        ++refreshCount;
+        lastRefreshPlayedUs=playedUs;
         refreshingSegments=segment;
-        originalAccount=current.accountMedia;
-        // A seek can be denied during keyframe search, before the first
-        // picture of that pass. Keep the requested seek time in this case.
-        const bool seeking=starting && position>0;
-        alternateCeiling=automatic && (playing || seeking) && !current.hdr10?current.height:0;
-        rejectedUrl=url;
+        // Keyframe search starts a new pass, even for a file already playing.
+        // Refresh its working source without seeking back to the old picture.
+        // A saved resume time alone is not evidence of earlier playback.
+        const bool interruptedSeek=starting && seekFrom>=0;
+        reload={current.issuer,!playing && !interruptedSeek,current.accountMedia};
+        const bool canAdapt=playing || interruptedSeek || (starting && position>0);
+        alternateCeiling=automatic && refused.video && !segment && canAdapt && !current.hdr10?current.height:0;
+        rejectedUrl=segment || refused.video?url:std::string{};
+        rejectedAudio=!segment && refused.audio?current.audioUrl:std::string{};
         preferredItag=current.videoItag;
         // Every quality can contain URLs from the same rejected player response.
         for(auto& cached:ready)cached=false;
@@ -126,7 +146,7 @@ struct PlaybackSourceCache {
         if(!allowLowerReplacement || (!before && !early) || position<0 || !automatic ||
            stopped || !closed || slot>=3 || !ready[slot] || current.hdr10 ||
            !current.liveUrl.empty() || current.vodSegments.sabr.itag ||
-           current.accountMedia!=originalAccount || entries[slot].metadata.id!=current.metadata.id ||
+           current.accountMedia!=reload.accountMedia || entries[slot].metadata.id!=current.metadata.id ||
            entries[slot].videoUrl!=current.videoUrl)return false;
         allowLowerReplacement=false;
         const auto now=time(nullptr);
@@ -163,10 +183,10 @@ struct PlaybackSourceCache {
         discardExpired(time(nullptr),log);
         reused=ready[slot];
         if(reused){selection=entries[slot];return true;}
-        const bool refreshing=!rejectedUrl.empty();
+        const bool refreshing=!rejectedUrl.empty() || !rejectedAudio.empty();
         bool prepared=refreshing && background && background->available();
         if(prepared)log("vod_background_refresh consuming=1");
-        if(!(prepared?background->take(selection):resolveYouTube(selection,log,videoId,ceiling,playlistId))){
+        if(!(prepared?background->take(selection):resolveYouTube(selection,log,videoId,ceiling,playlistId,nullptr,refreshing?&reload:nullptr))){
             if(refreshing){
                 log("youtube_direct_refresh result=unavailable");
                 if(NativePlaybackError.empty())NativePlaybackError="Could not refresh the video stream. Try again later.";
@@ -187,9 +207,12 @@ struct PlaybackSourceCache {
             }
             const auto& fresh=segmented?selection.vodSegments.url:selection.videoUrl;
             if(selection.metadata.id!=videoId || !selection.liveUrl.empty() ||
-               selection.accountMedia!=originalAccount || refreshingSegments!=segmented ||
+               selection.accountMedia!=reload.accountMedia || selection.width<=0 || selection.height<=0 ||
+               selection.fps<=0 || selection.fps>60 || !selection.videoItag || !selection.audioItag ||
+               (segmented && !selection.vodSegments.sabr.audioItag) ||
                fresh.empty() || fresh==rejectedUrl || mediaExpired(fresh,time(nullptr)) ||
-               (!segmented && (selection.audioUrl.empty() || mediaExpired(selection.audioUrl,time(nullptr))))){
+               (!segmented && (!selection.videoBytes || !selection.audioBytes || selection.audioUrl.empty() ||
+                               selection.audioUrl==rejectedAudio || mediaExpired(selection.audioUrl,time(nullptr))))){
                 log("youtube_direct_refresh result=no_replacement");
                 NativePlaybackError="YouTube did not provide a new video stream. Try again later.";
                 return false;
@@ -198,6 +221,7 @@ struct PlaybackSourceCache {
             allowLowerReplacement=!segmented && alternateCeiling>0 && !selection.hdr10 &&
                                   selection.videoItag!=preferredItag;
             rejectedUrl.clear();
+            rejectedAudio.clear();
         }
         entries[slot]=selection;ready[slot]=true;return true;
     }
