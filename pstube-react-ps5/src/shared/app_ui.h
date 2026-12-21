@@ -27,6 +27,7 @@ public:
     void roundedImage(const Image& value,Rect view,int radius,uint32_t outside);
     void rect(int x,int y,int width,int height,uint32_t color);
     void centeredBoldText(const std::string& value,Rect box,int size,uint32_t color);
+    void drawExitPrompt(bool yesSelected);
     void releaseTextCaches();
     int glyphAdvance(unsigned character,int size);
     void warmText(const std::string& value,int size);
@@ -43,10 +44,13 @@ private:
     struct Impl;Impl* impl_;
     int originX_=0,originY_=0;cube::Surface surface_{};Rect clip_{0,0,8192,8192};
 };
+std::string playbackChapterTitle(Canvas&,std::string title,int size,int width);
 void drawVideoInformation(Canvas&,const Video&,const std::string& description,const Image* avatar,unsigned& scroll);
-enum Menu {Home=0,Search,Subscriptions,Channels,AccountHistory,Playlists,Liked,Music,Gaming,Live,News,Shorts,Favorites,LocalHistory,Settings,Quit};
+enum Menu {Home=0,Search,Subscriptions,Channels,AccountHistory,Playlists,Liked,Music,Gaming,Live,News,Shorts,Favorites,LocalHistory,Settings,Quit,Sponsor};
 void drawPlaybackCheck(Canvas&,const Video&,const std::string& reason,const std::string& signedInIssue,bool linked,ViewerCheck check,bool authenticated,bool hasNext=false,int countdown=0,bool recognizedLogin=false,const std::string& browserStatus={},int retryWait=0);
-constexpr int MenuCount=16;
+constexpr int MenuCount=Sponsor+1;
+inline constexpr char SponsorUrl[]="https://github.com/sponsors/leetlamer";
+void drawSponsorPage(Canvas& canvas);
 const char* menuLabel(int index);
 struct BrowseView {
     bool contentHidden=false;

@@ -117,6 +117,26 @@ void Canvas::centeredBoldText(const std::string& value,Rect box,int size,uint32_
     int x=box.x+(box.w-width-1)/2,y=box.y+(box.h-(bottom-top))/2-top;
     text(value,x,y,size,color,width+2);text(value,x+1,y,size,color,width+2);
 }
+void Canvas::drawExitPrompt(bool yesSelected){
+    // Dim the current browse frame in place, with no second full-screen buffer.
+    origin(0);
+    clip({0,0,surface_.width,surface_.height});
+    for(int y=0;y<surface_.height;++y){
+        auto* row=surface_.pixels+size_t(y)*surface_.pitch;
+        for(int x=0;x<surface_.width;++x)row[x]=0xff000000|((row[x]&0xfcfcfc)>>2);
+    }
+    const int x=(surface_.width-696)/2,y=(surface_.height-264)/2;
+    roundedRect({x-2,y-2,700,268},28,0xff384c62);
+    roundedRect({x,y,696,264},26,0xff131f2d);
+    centeredBoldText("Do you want to exit PStube?",{x+18,y+37,660,62},44,0xfff6f8fc);
+    auto button=[&](int left,const char* label,bool selected){
+        const Rect box{left,y+137,276,78};
+        roundedRect(box,18,selected?0xff77ccff:0xff26394d);
+        centeredBoldText(label,box,35,selected?0xff0b1018:0xfff6f8fc);
+    };
+    button(x+60,"Yes",yesSelected);
+    button(x+360,"No",!yesSelected);
+}
 int Canvas::glyphAdvance(unsigned character,int size){return impl_->loaded && size>=8 && size<=80?impl_->glyph(character,size).advance:0;}
 void Canvas::warmText(const std::string& value,int size){if(!impl_->loaded || size<8 || size>80)return;for(size_t p=0;p<value.size();)impl_->glyph(codepoint(value,p),size);}
 void Canvas::text(const std::string& value,int x,int y,int size,uint32_t color,int width,int lines) {
@@ -203,6 +223,14 @@ std::string panelCount(std::string value,const char* unit){
     for(size_t i=value.size();i>3;i-=3)value.insert(i-3,",");
     return value+unit;
 }
+}
+
+std::string playbackChapterTitle(Canvas& canvas,std::string title,int size,int width){
+    // Chapter names share the information panel's word wrapping and ellipsis.
+    // Flatten embedded line breaks to keep this label on one line.
+    for(char& ch:title)if(static_cast<unsigned char>(ch)<32)ch=' ';
+    auto lines=panelLines(canvas,title,size,width,1);
+    return lines.empty()?std::string{}:std::move(lines.front());
 }
 
 void drawVideoInformation(Canvas& canvas,const Video& video,const std::string& description,
@@ -410,8 +438,24 @@ void Canvas::accountQr(const std::string& url,int x,int y,int scale) {
     }
     if(impl_->qrLayer.width) image(impl_->qrLayer,{x,y,impl_->qrLayer.width*scale,impl_->qrLayer.height*scale});
 }
+void drawSponsorPage(Canvas& c){
+    c.origin(0);
+    c.clip({0,0,1920,1080});
+    c.rect(0,0,1920,1080,0xff0b1018);
+    c.centeredBoldText("♥",{800,40,320,61},66,0xffff91be);
+    c.centeredBoldText("Sponsor PStube",{160,111,1600,77},64,0xfff6f8fc);
+    c.centeredBoldText("Scan with your phone to support leetlamer on GitHub.",
+                       {160,195,1600,46},31,0xffa9bacb);
+    constexpr int scale=11,side=(LoginQr::size+8)*scale,left=(1920-side)/2,top=288;
+    c.roundedRect({left-8,top-8,side+16,side+16},24,0xffffffff);
+    c.accountQr(SponsorUrl,left,top,scale);
+    c.centeredBoldText(SponsorUrl,{160,820,1600,50},33,0xffa2d9ff);
+    const Rect back{814,945,292,76};
+    c.roundedRect(back,18,0xff77ccff);
+    c.centeredBoldText("←  Back",back,34,0xff0b1018);
+}
 const char* menuLabel(int index) {
-    static const char* labels[]={"Home","Search","Subscriptions","Channels","Your history","Playlists","Liked videos","Music","Gaming","Live videos","News","Shorts","Favorites","Local history","Settings","Quit PStube"};return index>=0 && index<MenuCount?labels[index]:"Home";
+    static const char* labels[]={"Home","Search","Subscriptions","Channels","Your history","Playlists","Liked videos","Music","Gaming","Live videos","News","Shorts","Favorites","Local history","Settings","Quit PStube","Sponsor"};return index>=0 && index<MenuCount?labels[index]:"Home";
 }
 void drawMenuClock(Canvas& c,Rect box) {
     static time_t cachedMinute=-1;
@@ -450,8 +494,17 @@ void drawBrowse(Canvas& c,const BrowseView& v) {
     c.text(v.linked?(v.accountName.empty()?"Account":v.accountName):(v.guestOnly?"Guest":"login"),140,45,22,white,126,2);
     if(v.linked) c.text("Accounts",140,102,17,muted,125);c.text("PStube",48,151,32,white,220);
     const char* menuIcons[]={"icon_home","action_search","icon_subscriptions","icon_channels","icon_history","icon_playlist","lb_ic_thumb_up","icon_music","icon_gaming","icon_live","icon_news","icon_shorts","icon_playlist","icon_history","icon_settings","action_screen_off"};
-    for(int slot=0;slot<(v.menuItems.empty()?MenuCount:(int)v.menuItems.size());++slot) {int i=v.menuItems.empty()?slot:v.menuItems[slot];if(i<0 || i>=MenuCount)continue;int y=209+slot*46;if(v.menu==i) {c.rect(30,y-5,246,43,v.sidebar?0xffeeeeee:0xff343434);c.rect(30,y-5,5,43,red);}c.icon(menuIcons[i],{47,y+8,26,26},v.menu==i && v.sidebar?0xff161616:white);c.text(menuLabel(i),84,y+4,24,v.menu==i && v.sidebar?0xff161616:(v.menu==i?white:muted),187);}
-    c.text(v.buildLabel.empty()?"PStube PS5 · Beta 0.20":v.buildLabel,48,970,19,muted,225);c.text("OPTIONS  Exit",48,1006,19,muted,225);
+    for(int slot=0;slot<(v.menuItems.empty()?MenuCount:(int)v.menuItems.size());++slot) {int i=v.menuItems.empty()?slot:v.menuItems[slot];if(i<0 || i>=MenuCount)continue;
+        if(i==Sponsor){
+            const bool selected=v.sidebar && v.menu==Sponsor;
+            c.roundedRect({30,946,246,44},14,selected?0xff203f5c:0xff172231);
+            c.text("♥",47,952,29,0xffff91be,34);
+            c.text(menuLabel(i),84,955,23,selected?white:muted,174);
+            continue;
+        }
+        int y=209+slot*46;if(v.menu==i) {c.rect(30,y-5,246,43,v.sidebar?0xffeeeeee:0xff343434);c.rect(30,y-5,5,43,red);}c.icon(menuIcons[i],{47,y+8,26,26},v.menu==i && v.sidebar?0xff161616:white);c.text(menuLabel(i),84,y+4,24,v.menu==i && v.sidebar?0xff161616:(v.menu==i?white:muted),187);}
+    c.centeredBoldText(v.buildLabel,{30,996,246,22},20,muted);
+    c.text("OPTIONS  Exit",48,1031,19,muted,225);
     c.origin(0);
     if(expanded>0)drawMenuClock(c,{1586,int(std::lround(118*expanded))-98,292,92});
     if(v.contentHidden){c.origin(0);return;}
