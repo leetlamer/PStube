@@ -11,6 +11,7 @@ const settings=['Playback','SponsorBlock','DeArrow','Accounts','Network','Storag
 const settingsInfo=['Quality, buffering and frame timing','Skip community-marked segments','Community titles and thumbnails','Sign in and switch profiles','Playback engine, DNS and proxy','Clear cache or video metadata'];
 const settingsIcons=['icon_settings','lb_ic_skip_next','settings_dearrow','icon_channels','action_search','icon_playlist'];
 const footerTop=1004;
+const sponsorId=16;
 function Op({op,x=0,y=0,w=0,h=0,value=0,index=-1,color=white,detail=0,label=''}) {
   return <View style={{op,x:Math.round(x),y:Math.round(y),w:Math.round(w),h:Math.round(h),value,index,color,detail,label}}/>;
 }
@@ -28,7 +29,14 @@ function Rail({m,width}) {
     <Box x={16} y={101} w={width-32} h={66} r={18} color={m.sidebar&&m.menu===-1?active:card}/>
     <Op op={6} x={28} y={111} w={46} h={46} value={23}/>
     {open&&<Text x={86} y={123} w={width-101} size={21} source="@account"/>}
-    {m.menuItems.map((id,slot)=>{const y=185+slot*50,chosen=m.menu===id;return <React.Fragment key={id}>
+    {m.menuItems.map((id,slot)=>{const y=185+slot*50,chosen=m.menu===id;
+      if(id===sponsorId)return <React.Fragment key={id}>
+        <Box x={16} y={991} w={width-32} h={46} r={15} color={chosen?active:card}/>
+        <Text x={39} y={998} w={32} size={30} color={0xffff91be}>♥</Text>
+        {open&&<Text x={85} y={1000} w={width-96} size={23} index={id} source="@menu" color={chosen?white:muted}/>}
+        <Text x={0} y={1042} w={width} size={20} source="@version" color={muted}/>
+      </React.Fragment>;
+      return <React.Fragment key={id}>
       {chosen&&<Box x={16} y={y} w={width-32} h={46} r={14} color={active}/>}
       <Icon name={icons[id]} x={39} y={y+11} size={24} color={chosen?accent:muted}/>
       {open&&<Text x={85} y={y+9} w={width-96} size={23} index={id} source="@menu" color={chosen?white:muted}/>}
