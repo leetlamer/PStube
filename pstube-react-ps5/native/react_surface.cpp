@@ -185,6 +185,10 @@ static void text(Canvas& c,const BrowseView& v,const Draw& d,const smarttube::Ke
     else if(label=="@settingsSub")value="PStube preferences";
     else if(label=="@sectionInfo")value=v.busy?"Loading…":v.videos.empty()?"":std::to_string(v.selected+1)+" of "+std::to_string(v.videos.size());
     else if(label=="@channelRail"){if(auto* entry=at(v.channelRail,d.index))value=entry->title;}
+    else if(label=="@version"){
+        c.centeredBoldText(v.buildLabel,{d.x,d.y,d.w,d.value},d.value,d.color);
+        return;
+    }
     else if(label=="@menu" && d.index>=0 && d.index<smarttube::MenuCount)value=smarttube::menuLabel(d.index);
     else if(label=="@account")value=v.linked?(v.accountName.empty()?"Account":v.accountName):"Sign in";
     else if(label=="@empty")value=v.busy?"Loading videos…":"No videos here yet";
