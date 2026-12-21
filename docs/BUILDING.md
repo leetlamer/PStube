@@ -1,4 +1,4 @@
-# Building PStube 2.2.0
+# Building PStube 2.3.0
 
 Run the following commands from the workspace root on macOS with the PS5 SDK, PacBrew, CMake and native media dependencies installed. See the [app guide](../pstube-react-ps5/README.md) and [dependency notes](../pstube-react-ps5/THIRD_PARTY.md).
 
@@ -10,9 +10,9 @@ python3 pstube-react-ps5/scripts/build.py
 python3 pstube-react-ps5/scripts/package.py
 ```
 
-The output is `pstube-react-ps5/dist/PStube-2.2.0-PS5.zip`. The matching objects and link manifest are in `pstube-react-ps5/build/release-2.2.0/` in the source and relink archive. Replace `$WORKSPACE` in the manifest with the extracted workspace path. Run `sh pstube-react-ps5/scripts/test-smarttube.sh` with the full upstream fixtures to check resolver and storage behaviour.
+The output is `pstube-react-ps5/dist/PStube-2.3.0-PS5.zip`. The matching objects and link manifest are in `pstube-react-ps5/build/release-2.3.0/` in the source and relink archive. Replace `$WORKSPACE` in the manifest with the extracted workspace path. Run `sh pstube-react-ps5/scripts/test-smarttube.sh` with the full upstream fixtures to check resolver and storage behaviour.
 
-The Windows PKG is prepared separately from the same application files. The older `package-pkg.py` script targets the original experimental 2.1.1 package and is outside the 2.2.0 build.
+The Windows PKG is prepared separately from the same application files. The older `package-pkg.py` script targets the original experimental 2.1.1 package and is outside the 2.3.0 build.
 
 ## Historical 1.2.0 build
 

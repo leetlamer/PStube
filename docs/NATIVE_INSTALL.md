@@ -1,8 +1,12 @@
-# Installing PStube 2.2.0
+# Installing PStube 2.3.0
 
-[Download the release](https://github.com/leetlamer/PStube/releases/tag/v2.2.0)
+[Download the release](https://github.com/leetlamer/PStube/releases/tag/v2.3.0)
 
-The ZIP and PKG share title ID `PTUB50001` with 2.1.1. Use one installation method at a time. Close PStube and back up `/data/homebrew/PStube/settings/` before upgrading or switching installation methods.
+**Required for sign-in and metadata**
+
+PStube needs the `/data/homebrew` folder on your PS5 to sign in and save metadata. If the folder is missing, use a file manager to create it before opening PStube.
+
+The ZIP and PKG share title ID `PTUB50001` with 2.2.0. Use one installation method at a time. Close PStube and back up `/data/homebrew/PStube/settings/` before upgrading or switching installation methods.
 
 **Upgrading from 2.1.0?** The new PS5 title ID is `PTUB50001`. Your PS5 may show a new tile. Close PStube and check the title name in `/data/homebrew/PPSA99922/sce_sys/param.json` before moving anything. [Snes9x PS5](https://github.com/MisterTemaki/snes9xPS5) also uses that old folder. Leave it alone if it belongs to Snes9x or you are unsure.
 
@@ -10,11 +14,11 @@ If the old folder belongs to PStube, back up its `settings/` folder. For a ZIP u
 
 ### ZIP installation
 
-Extract `PStube-2.2.0-PS5.zip` and copy the included `homebrew/PStube` folder into `/data/homebrew/`. Merge with the existing folder and replace the app files. Check that the executable is at `/data/homebrew/PStube/eboot.bin`. Open **PStube v.2.2.0** with a compatible native PS5 homebrew loader. Keep the folder name exactly as shown.
+Extract `PStube-2.3.0-PS5.zip` and copy the included `homebrew/PStube` folder into `/data/homebrew/`. Merge with the existing folder and replace the app files. Check that the executable is at `/data/homebrew/PStube/eboot.bin`. Open **PStube v.2.3.0** with a compatible native PS5 homebrew loader. Keep the folder name exactly as shown.
 
 ### PKG installation
 
-Use a compatible PS5 homebrew package installer for `PStube-2.2.0-PS5.pkg`. Keep `/data/homebrew/` writable so PStube can save your settings, cache and logs. If you are switching from the ZIP, move the old app outside the folders your loader scans after backing up your settings.
+Use a compatible PS5 homebrew package installer for `PStube-2.3.0-PS5.pkg`. Keep `/data/homebrew/` writable so PStube can save your settings, cache and logs. If you are switching from the ZIP, move the old app outside the folders your loader scans after backing up your settings.
 
 See the [app guide](../pstube-react-ps5/README.md) for local storage and older upgrades.
 

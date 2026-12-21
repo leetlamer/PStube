@@ -1,4 +1,4 @@
-# PStube 2.2.0 features
+# PStube 2.3.0 features
 
 ## Find something to watch
 
@@ -19,7 +19,7 @@
 - Watch ad-free on the PS5 without a companion computer. Use a DualSense controller or a compatible TV remote.
 - Choose a maximum quality of 1080p, 1440p or 4K. Compatible videos support up to 60 frames per second and HDR10 on supported displays. Compatible live broadcasts can also reach 4K.
 - Pause, resume, restart, or move to the previous or next video. Choose whether to play the next video, repeat the current one or stop at the end.
-- Tap Left or Right for 10-second steps. Hold L2 or R2 for bigger jumps. See preview pictures and chapter marks when available. Each adjustment restarts a three-second countdown. Press Cross to jump now or Circle to cancel.
+- Tap Left or Right for 10-second steps. Use L2 or R2 for 30-second jumps. Hold any seek direction to speed up gradually. On videos with chapters, the chapter number and title follow the seek preview. Each adjustment restarts a three-second countdown. Press Cross to jump now or Circle to cancel.
 - Turn on available captions, read comments, open the channel or check the video description. Open Stats to see the actual resolution and frame rate.
 - Check the timeline to see how far ahead the app has loaded. Choose one of four buffer sizes and optionally correct frame timing when a video reports an unusual frame rate.
 
@@ -32,6 +32,12 @@
 - **Storage controls** let you clear cached images or video details separately without losing your account, favourites or settings.
 
 Available streams, account actions, captions, comments and previews depend on what YouTube supplies. Some videos may still require verification.
+
+## Remote and menu
+
+Press Back or Circle twice within 1.5 seconds while browsing to see the exit prompt. No is selected first. Choose Yes and press OK or Cross to close PStube.
+
+Select Sponsor at the bottom of the left menu to see the GitHub Sponsors QR code. The version is shown below Sponsor. Press Back to return to the menu.
 
 ## Controller shortcuts
 
